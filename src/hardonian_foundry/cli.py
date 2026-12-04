@@ -648,6 +648,8 @@ def _handle_refinery(args: argparse.Namespace, *, json_errors: bool) -> int:
                 print(report_res["markdown"])
             elif args.format == "html" and not args.out:
                 print(report_res["html"])
+            elif args.format == "sarif" and not args.out:
+                _emit_json(report_res["sarif"])
             else:
                 _emit_json(report_res)
             return EXIT_OK
@@ -711,12 +713,28 @@ def _handle_refinery(args: argparse.Namespace, *, json_errors: bool) -> int:
             return EXIT_OK if vp_res["verified"] else EXIT_BLOCKED_OR_ERROR
 
         if action == "scan-pii":
+            from .sarif import pii_scan_to_sarif
+
             records = _load_records_file(args.data, "dataset")
             pii_res = scan_dataset_pii(records)
-            _emit_json(pii_res)
+            if getattr(args, "format", "json") == "sarif":
+                sarif_doc = pii_scan_to_sarif(pii_res, artifact_uri=args.data)
+                if getattr(args, "out", None):
+                    out_p = Path(args.out).resolve()
+                    out_p.parent.mkdir(parents=True, exist_ok=True)
+                    out_p.write_text(json.dumps(sarif_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                _emit_json(sarif_doc)
+            else:
+                if getattr(args, "out", None):
+                    out_p = Path(args.out).resolve()
+                    out_p.parent.mkdir(parents=True, exist_ok=True)
+                    out_p.write_text(json.dumps(pii_res, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                _emit_json(pii_res)
             return EXIT_OK if pii_res["clean"] else EXIT_CHECK_FAILED
 
         if action == "eval-trajectories":
+            from .sarif import trajectory_eval_to_sarif
+
             trajs = _load_records_file(args.trajectories, "trajectories")
             allowed = [t.strip() for t in args.allowed_tools.split(",") if t.strip()]
             forbidden = (
@@ -725,8 +743,48 @@ def _handle_refinery(args: argparse.Namespace, *, json_errors: bool) -> int:
                 else ()
             )
             traj_res = evaluate_trajectories(trajs, allowed_tools=allowed, forbidden_tools=forbidden)
-            _emit_json(traj_res)
+            if getattr(args, "format", "json") == "sarif":
+                sarif_doc = trajectory_eval_to_sarif(traj_res, artifact_uri=args.trajectories)
+                if getattr(args, "out", None):
+                    out_p = Path(args.out).resolve()
+                    out_p.parent.mkdir(parents=True, exist_ok=True)
+                    out_p.write_text(json.dumps(sarif_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                _emit_json(sarif_doc)
+            else:
+                if getattr(args, "out", None):
+                    out_p = Path(args.out).resolve()
+                    out_p.parent.mkdir(parents=True, exist_ok=True)
+                    out_p.write_text(json.dumps(traj_res, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                _emit_json(traj_res)
             return EXIT_OK if traj_res["passed"] else EXIT_BLOCKED_OR_ERROR
+
+        if action == "drift":
+            from .drift import evaluate_prediction_drift
+
+            if args.task_spec:
+                spec_obj = _load_json_file(args.task_spec, "task spec")
+                spec_errs = validate_spec(spec_obj)
+                if spec_errs:
+                    raise ValueError(f"invalid task spec: {'; '.join(spec_errs)}")
+                drift_labels = list(spec_obj["labels"])
+            elif args.labels:
+                drift_labels = [lbl.strip() for lbl in args.labels.split(",") if lbl.strip()]
+            else:
+                raise ValueError("drift requires --task-spec or --labels")
+            ref_preds = _load_records_file(args.reference, "reference predictions")
+            cand_preds = _load_records_file(args.candidate, "candidate predictions")
+            drift_res = evaluate_prediction_drift(
+                ref_preds,
+                cand_preds,
+                labels=drift_labels,
+                max_psi=args.max_psi,
+                max_tvd=args.max_tvd,
+                max_abstention_delta=args.max_abstention_delta,
+                max_latency_p95_ratio=args.max_latency_p95_ratio,
+                max_confidence_drop=args.max_confidence_drop,
+            )
+            _emit_json(drift_res)
+            return EXIT_OK if not drift_res["drifted"] else EXIT_CHECK_FAILED
 
         if action == "kappa":
             raw_kappa = _load_json_file(args.input, "kappa")
@@ -882,6 +940,75 @@ def _handle_mcp(args: argparse.Namespace, *, json_errors: bool) -> int:
         return EXIT_OK
     except (ValueError, TypeError, OSError, json.JSONDecodeError) as exc:
         return _emit_error(f"MCP error: {exc}", exc=exc, json_errors=json_errors, exit_code=EXIT_BLOCKED_OR_ERROR)
+
+
+def _handle_lock(args: argparse.Namespace, *, json_errors: bool) -> int:
+    from .lockfile import create_lockfile
+
+    try:
+        res = create_lockfile(
+            args.targets,
+            out_path=args.out,
+            base_dir=args.base_dir,
+            private_key_path=args.key_file,
+        )
+    except (FileNotFoundError, ValueError, TypeError, OSError, RuntimeError) as exc:
+        return _emit_error(f"Lockfile error: {exc}", exc=exc, json_errors=json_errors, exit_code=EXIT_BLOCKED_OR_ERROR)
+    _emit_json(res)
+    return EXIT_OK
+
+
+def _handle_verify_lock(args: argparse.Namespace, *, json_errors: bool) -> int:
+    from .lockfile import verify_lockfile
+    from .sarif import lockfile_result_to_sarif
+
+    try:
+        res = verify_lockfile(args.lockfile, base_dir=args.base_dir, keyring=args.keyring)
+        if args.format == "sarif":
+            sarif_doc = lockfile_result_to_sarif(res, artifact_uri=args.lockfile)
+            if args.out:
+                out_p = Path(args.out).resolve()
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps(sarif_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            _emit_json(sarif_doc)
+        else:
+            if args.out:
+                out_p = Path(args.out).resolve()
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps(res, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            _emit_json(res)
+    except (FileNotFoundError, ValueError, TypeError, OSError, json.JSONDecodeError) as exc:
+        return _emit_error(f"Lockfile verify error: {exc}", exc=exc, json_errors=json_errors, exit_code=EXIT_BLOCKED_OR_ERROR)
+    return EXIT_OK if res["verified"] else EXIT_BLOCKED_OR_ERROR
+
+
+def _handle_ship(args: argparse.Namespace, *, json_errors: bool) -> int:
+    from .pipeline import ship_pipeline
+
+    try:
+        tenant_ctx = _build_tenant_context(args)
+        res = ship_pipeline(
+            task_spec_path=args.task_spec,
+            data_path=args.data,
+            baseline_predictions_path=args.baseline_predictions,
+            model_predictions_path=args.model_predictions,
+            ood_predictions_path=args.ood_predictions,
+            manifest_path=args.manifest,
+            output_root=args.output_root,
+            key_file=args.key_file,
+            keyring_path=args.keyring,
+            worm_dir=args.worm_dir,
+            anchor_out=args.anchor_out,
+            proofpack_out=args.proofpack_out,
+            report_out=args.report_out,
+            report_format=args.report_format,
+            compliance_profile=args.compliance_profile,
+            tenant_context=tenant_ctx,
+        )
+    except (FileNotFoundError, ValueError, TypeError, OSError, json.JSONDecodeError, PermissionError) as exc:
+        return _emit_error(f"Ship gate blocked: {exc}", exc=exc, json_errors=json_errors, exit_code=EXIT_BLOCKED_OR_ERROR)
+    _emit_json(res)
+    return EXIT_OK if res["promoted"] else EXIT_BLOCKED_OR_ERROR
 
 
 def _add_tenant_args(parser: argparse.ArgumentParser) -> None:
@@ -1058,7 +1185,7 @@ def _build_parser() -> _FoundryArgumentParser:
     report_parser.add_argument("run_id", help="run identifier to report")
     report_parser.add_argument("--output-root", default=None, help="path to runs directory")
     report_parser.add_argument("--keyring", default=None, help="trusted keyring JSON for signature verification")
-    report_parser.add_argument("--format", choices=["json", "markdown", "html"], default="json", help="output format")
+    report_parser.add_argument("--format", choices=["json", "markdown", "html", "sarif"], default="json", help="output format")
     report_parser.add_argument(
         "--compliance-profile",
         choices=["eu-ai-act", "sr-11-7", "nist-ai-rmf", "iso-42001"],
@@ -1110,11 +1237,26 @@ def _build_parser() -> _FoundryArgumentParser:
 
     pii_parser = ref_sub.add_parser("scan-pii", parents=[common], help="scan JSON/JSONL dataset for unredacted PII or secrets")
     pii_parser.add_argument("--data", required=True, help="path to JSON or JSONL dataset")
+    pii_parser.add_argument("--format", choices=["json", "sarif"], default="json", help="output format")
+    pii_parser.add_argument("--out", default=None, help="optional output path")
 
     traj_parser = ref_sub.add_parser("eval-trajectories", parents=[common], help="evaluate multi-turn agent trajectories fail-closed")
     traj_parser.add_argument("--trajectories", required=True, help="path to JSON or JSONL trajectories file")
     traj_parser.add_argument("--allowed-tools", required=True, help="comma-separated allowed tool names")
     traj_parser.add_argument("--forbidden-tools", default=None, help="optional comma-separated forbidden tool names")
+    traj_parser.add_argument("--format", choices=["json", "sarif"], default="json", help="output format")
+    traj_parser.add_argument("--out", default=None, help="optional output path")
+
+    drift_parser = ref_sub.add_parser("drift", parents=[common], help="evaluate prediction distribution and calibration drift")
+    drift_parser.add_argument("--reference", required=True, help="reference predictions JSON/JSONL")
+    drift_parser.add_argument("--candidate", required=True, help="candidate predictions JSON/JSONL")
+    drift_parser.add_argument("--task-spec", default=None, help="optional task spec JSON providing label allowlist")
+    drift_parser.add_argument("--labels", default=None, help="comma-separated allowlist labels when --task-spec is omitted")
+    drift_parser.add_argument("--max-psi", type=float, default=0.25, help="maximum allowed PSI")
+    drift_parser.add_argument("--max-tvd", type=float, default=0.20, help="maximum allowed TVD")
+    drift_parser.add_argument("--max-abstention-delta", type=float, default=0.10, help="maximum abstention rate shift")
+    drift_parser.add_argument("--max-latency-p95-ratio", type=float, default=1.5, help="maximum candidate/reference p95 latency ratio")
+    drift_parser.add_argument("--max-confidence-drop", type=float, default=0.15, help="maximum mean confidence drop")
 
     kappa_parser = ref_sub.add_parser("kappa", parents=[common], help="compute Cohen's or Fleiss' inter-rater kappa agreement")
     kappa_parser.add_argument("--mode", choices=["cohen", "fleiss"], required=True, help="kappa calculation mode")
@@ -1217,6 +1359,42 @@ def _build_parser() -> _FoundryArgumentParser:
     mcp_gen.add_argument("--task-id", default=None, help="optional task_id")
     mcp_gen.add_argument("--seed", type=int, default=42, help="deterministic seed")
 
+    lock_parser = sub.add_parser("lock", parents=[common], help="create a SHA-256 lockfile over prompts, MCP schemas, and specs")
+    lock_parser.add_argument("targets", nargs="+", help="files or directories to lock")
+    lock_parser.add_argument("--out", default="foundry.lock.json", help="lockfile destination path")
+    lock_parser.add_argument("--base-dir", default=None, help="root directory for relative lock paths")
+    lock_parser.add_argument("--key-file", default=None, help="optional Ed25519 private key PEM to sign the lockfile")
+
+    vlock_parser = sub.add_parser("verify-lock", parents=[common], help="verify foundry.lock.json digests, signature, and live drift")
+    vlock_parser.add_argument("--lockfile", default="foundry.lock.json", help="path to foundry.lock.json")
+    vlock_parser.add_argument("--base-dir", default=None, help="root directory holding locked files")
+    vlock_parser.add_argument("--keyring", default=None, help="optional trusted keyring JSON requiring Ed25519 signature")
+    vlock_parser.add_argument("--format", choices=["json", "sarif"], default="json", help="output format")
+    vlock_parser.add_argument("--out", default=None, help="optional output path")
+
+    ship_parser = sub.add_parser("ship", parents=[common], help="run validate -> PII scan -> preflight -> run -> sign -> anchor -> promote -> proofpack -> report")
+    ship_parser.add_argument("--task-spec", default=None, help="path to task specification JSON")
+    ship_parser.add_argument("--data", default=None, help="optional dataset JSON/JSONL override")
+    ship_parser.add_argument("--baseline-predictions", default=None, help="path to baseline JSONL predictions")
+    ship_parser.add_argument("--model-predictions", default=None, help="path to candidate model JSONL predictions")
+    ship_parser.add_argument("--ood-predictions", default=None, help="optional OOD challenge predictions JSONL")
+    ship_parser.add_argument("--manifest", default=None, help="path to licensing manifest JSON")
+    ship_parser.add_argument("--output-root", default=None, help="path to Refinery runs root directory")
+    ship_parser.add_argument("--key-file", default=None, help="optional Ed25519 private key PEM")
+    ship_parser.add_argument("--keyring", default=None, help="optional trusted keyring JSON")
+    ship_parser.add_argument("--worm-dir", default=None, help="optional WORM anchor directory")
+    ship_parser.add_argument("--anchor-out", default=None, help="optional anchor JSON output path")
+    ship_parser.add_argument("--proofpack-out", default=None, help="optional Proofpack v2 JSON output path")
+    ship_parser.add_argument("--report-out", default=None, help="optional audit report output path")
+    ship_parser.add_argument("--report-format", choices=["json", "markdown", "html", "sarif"], default="json", help="audit report format")
+    ship_parser.add_argument(
+        "--compliance-profile",
+        choices=["eu-ai-act", "sr-11-7", "nist-ai-rmf", "iso-42001"],
+        default=None,
+        help="optional regulatory control mapping profile",
+    )
+    _add_tenant_args(ship_parser)
+
     return parser
 
 
@@ -1242,6 +1420,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "schema": lambda: _handle_schema(args, json_errors=json_errors),
         "import": lambda: _handle_import(args, json_errors=json_errors),
         "mcp": lambda: _handle_mcp(args, json_errors=json_errors),
+        "lock": lambda: _handle_lock(args, json_errors=json_errors),
+        "verify-lock": lambda: _handle_verify_lock(args, json_errors=json_errors),
+        "ship": lambda: _handle_ship(args, json_errors=json_errors),
     }
     return handlers[args.command]()
 

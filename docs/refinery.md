@@ -168,9 +168,10 @@ Task mode scores externally produced predictions against a frozen task contract 
 
 ```sh
 foundry refinery compare --task-spec spec.json [--data dataset.jsonl] --baseline-predictions baseline.jsonl --model-predictions model.jsonl [--n-bootstrap 200] [--confidence 0.95]
-foundry refinery scan-pii --data dataset.jsonl
-foundry refinery eval-trajectories --trajectories trajectories.jsonl --allowed-tools read_record,list_exceptions [--forbidden-tools shell]
+foundry refinery scan-pii --data dataset.jsonl [--format json|sarif] [--out scan.sarif.json]
+foundry refinery eval-trajectories --trajectories trajectories.jsonl --allowed-tools read_record,list_exceptions [--forbidden-tools shell] [--format json|sarif] [--out traj.sarif.json]
 foundry refinery kappa --mode {cohen,fleiss} --input ratings.json [--min-kappa 0.75]
+foundry refinery drift --reference ref.jsonl --candidate cand.jsonl [--task-spec spec.json | --labels a,b] [--max-psi 0.25] [--max-tvd 0.20]
 foundry refinery dataset-card --task-spec spec.json [--data dataset.jsonl] [--out card.md]
 ```
 
@@ -191,14 +192,17 @@ foundry registry verify --output-root .foundry/runs [--keyring keyring.json] [--
 foundry registry promote [model_id] --output-root .foundry/runs --keyring keyring.json [--expected-head <hex>] [--expected-count <n>] [--tenant-id <id>] [--request-id <id>]
 ```
 
-### 12. Scaffolding, Schemas, Importers & MCP Governance (`init`, `schema`, `import`, `mcp`)
+### 12. Scaffolding, Schemas, Importers, Lockfiles, Ship & MCP (`init`, `schema`, `import`, `lock`, `ship`, `mcp`)
 
 ```sh
-foundry init my-gate --template {classifier,tool-gate,trajectory,reconciliation} [--name <task_id>] [--force]
-foundry schema [name] [--all] [--out <path>]
-foundry import --from {promptfoo,inspect-ai,lm-eval,mlflow} --input eval.json --out-dir imported-task/ [--task-id <id>] [--labels a,b]
-foundry mcp generate-suite --tools-schema tools.json --out-dir mcp-suite/ [--task-id <id>] [--seed 42]
-foundry mcp serve [--output-root .foundry/runs]
+hfoundry init my-gate --template {classifier,tool-gate,trajectory,reconciliation} [--name <task_id>] [--force]
+hfoundry schema [name] [--all] [--out <path>]
+hfoundry import --from {promptfoo,inspect-ai,lm-eval,mlflow} --input eval.json --out-dir imported-task/ [--task-id <id>] [--labels a,b]
+hfoundry lock prompts/ tools.json spec.json --out foundry.lock.json [--key-file sign.pem]
+hfoundry verify-lock --lockfile foundry.lock.json [--keyring keyring.json] [--format json|sarif]
+hfoundry ship --task-spec spec.json --baseline-predictions base.jsonl --model-predictions mod.jsonl --manifest manifest.json --key-file sign.pem --keyring keyring.json --worm-dir worm/ --proofpack-out pack.json --report-out report.sarif.json --report-format sarif
+hfoundry mcp generate-suite --tools-schema tools.json --out-dir mcp-suite/ [--task-id <id>] [--seed 42]
+hfoundry mcp serve [--output-root .foundry/runs]
 ```
 
 ---

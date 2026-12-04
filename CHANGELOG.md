@@ -22,6 +22,14 @@ based on Keep a Changelog; this project uses Semantic Versioning.
   - Added `generate_mcp_adversarial_suite` and read-only JSON-RPC 2.0 `FoundryMcpServer` (`foundry mcp serve` / `generate-suite`).
 - **Enterprise Trust SPI Reference Adapters (`trust_adapters.py`):**
   - Added `SubprocessKmsSignerProvider`, `Rfc3161TsaAnchorSink`, `ObjectLockAnchorSink`, `create_consent_receipt`, and `verify_consent_receipt`.
+- **OSS Marketplace Disambiguation & Daily-Driver DX (`pyproject.toml`, `.pre-commit-hooks.yaml`, `sarif.py`, `lockfile.py`, `drift.py`, `pipeline.py`, `pytest_plugin.py`):**
+  - Added collision-free `hfoundry` console script alias alongside `foundry` and clarified README positioning against unrelated "Foundry" ecosystem tools.
+  - Added `.pre-commit-hooks.yaml` (`hfoundry-scan-pii`, `hfoundry-verify-lock`, `hfoundry-validate-dataset`, `hfoundry-verify-proofpack`).
+  - Added `sarif.py` emitting SARIF v2.1.0 across `refinery report --format sarif`, `scan-pii --format sarif`, `eval-trajectories --format sarif`, and `verify-lock --format sarif` (with strict zero raw PII leakage).
+  - Added `lockfile.py` (`create_lockfile`, `verify_lockfile`, `foundry lock`, `foundry verify-lock`) with semantic MCP tool-schema / task-spec drift detection and optional Ed25519 lock signatures.
+  - Added `drift.py` (`evaluate_prediction_drift`, `foundry refinery drift`) computing Laplace-smoothed PSI, TVD, abstention deltas, confidence drops, and latency p95 regressions.
+  - Added `pipeline.py` (`quick_gate`, `ship_pipeline`, `foundry ship`) and built-in `pytest11` plugin `pytest_plugin.py` (`foundry_gate` fixture / `FoundryGateHelper`).
+  - Added `"lockfile"` and `"drift-report"` Draft 2020-12 JSON Schemas in `schemas.py`.
 
 ## [1.0.0] - 2026-11-14
 

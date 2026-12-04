@@ -27,13 +27,15 @@ Every command below is cross-platform (`ubuntu-latest`, `windows-latest`, `macos
 
 | Command | What it does |
 | --- | --- |
-| `foundry --version` / `doctor [--verbose]` | Package version and offline environment/extra diagnostics |
+| `foundry` / `hfoundry --version` / `doctor [--verbose]` | Package version and offline environment/extra diagnostics (`hfoundry` avoids PATH clashes with other Foundry tools) |
 | `foundry init` / `schema` | Scaffold runnable synthetic projects (`classifier`, `tool-gate`, `trajectory`, `reconciliation`) and export Draft 2020-12 JSON Schemas |
 | `foundry import --from {promptfoo,inspect-ai,lm-eval,mlflow}` | Convert external eval logs into hash-chained Foundry task directories |
+| `foundry lock` / `verify-lock` | Cryptographic `foundry.lock.json` pinning prompts, MCP tool schemas, and task specs (JSON or SARIF 2.1.0) |
+| `foundry ship` | One-command pipeline: `validate` -> `scan-pii` -> `preflight` -> `run` -> `sign` -> `anchor` -> `promote` -> `proofpack` -> `report` |
 | `foundry mcp {generate-suite,serve}` | Generate adversarial MCP tool suites or run a read-only JSON-RPC 2.0 governance MCP server |
 | `foundry demo` / `eval` / `policy-demo` | Deterministic synthetic reconciliation & tool-policy demonstrations |
 | `foundry refinery validate-dataset` / `dataset-card` | Integrity, uniqueness, leakage, PII, and SHA-256 dataset cards (`--data` or `--task-spec`) |
-| `foundry refinery scan-pii` / `eval-trajectories` / `kappa` | Pre-ingestion PII/secret scan, multi-turn trajectory safety gate, and Cohen/Fleiss agreement |
+| `foundry refinery scan-pii` / `eval-trajectories` / `kappa` / `drift` | Pre-ingestion PII scan, trajectory safety gate, Cohen/Fleiss kappa, and PSI/TVD calibration drift (JSON or SARIF 2.1.0) |
 | `foundry refinery preflight` | Safety, runtime, storage, and licensing checks (`--task-spec`, `--manifest`) |
 | `foundry refinery run` | End-to-end evaluation with hash-chained ledger and portable `run.json` |
 | `foundry refinery inspect <run_id>` | Re-verify run provenance from genesis (plus `--expected-head` / `--expected-count`) |
@@ -43,7 +45,7 @@ Every command below is cross-platform (`ubuntu-latest`, `windows-latest`, `macos
 | `foundry refinery sign <run_id>` | Verify `run.json` against seq-1 digest and append `v2` Ed25519 signature |
 | `foundry refinery list` / `diff` | List tracked runs and diff metrics/provenance between runs |
 | `foundry refinery anchor` / `export-bundle` / `verify-bundle` | Emit external/WORM head checkpoints and export/verify SHA-256 evidence bundles |
-| `foundry refinery report` / `compare` | Render JSON/Markdown/HTML reports (`--compliance-profile`) and McNemar + bootstrap comparisons |
+| `foundry refinery report` / `compare` | Render JSON/Markdown/HTML/SARIF reports (`--compliance-profile`) and McNemar + bootstrap comparisons |
 | `foundry refinery proofpack` / `verify-proofpack` | Build and verify self-contained signed `Proofpack v2` contracts (`--keyring`, `--expected-head`, `--consumers`) |
 | `foundry refinery artifact {add,verify,list,attest,verify-attestation}` | Local content-addressed artifact store and SLSA/in-toto build attestations |
 | `foundry provider` / `provider predict` | Opt-in loopback provider probe & batch JSONL predictions (`--preset ollama, vllm, llama-cpp, lmstudio`; fails closed to `UNAVAILABLE`) |
@@ -81,8 +83,10 @@ Python SDK (`import hardonian_foundry`):
 ```python
 import hardonian_foundry as hf
 
+# Single-call Python CI gate or pytest fixture (`foundry_gate`):
+qg = hf.quick_gate(records, labels=["ALLOW_PROPOSAL", "DENY", "ESCALATE_REVIEW"], baseline_fn=base_fn, model_fn=model_fn)
 res = hf.evaluate_promotion("<run_id>", output_root=".foundry/runs", keyring="keyring.json")
-report = hf.generate_audit_report("<run_id>", output_root=".foundry/runs", fmt="markdown")
+report = hf.generate_audit_report("<run_id>", output_root=".foundry/runs", fmt="sarif")
 ```
 
 Optional extras in [pyproject.toml](pyproject.toml):

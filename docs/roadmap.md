@@ -107,7 +107,7 @@ flowchart LR
 
 - **Calibration & Slice Gates (Planned):** Track rolling calibration slices and subgroup/tenant slice minimum recall bounds over time windows inside promotion gates.
 - **Human Agreement Benchmarks — Implemented:** Shipped `cohens_kappa` and `fleiss_kappa` (`task_eval.py`) to gate dual- and multi-rater adjudication sets aligned with [docs/dataset-card.md](dataset-card.md).
-- **Shadow-Mode Drift Watchlists (Planned):** Automated scheduled comparison reports (`refinery compare` over time windows) without mutating live serving configs.
+- **Shadow-Mode Drift Watchlists — Core Detector Shipped:** Added `evaluate_prediction_drift` (`drift.py`) and `foundry refinery drift` computing Laplace-smoothed PSI, TVD, abstention rate shifts, confidence drops, and latency p95 regressions over prediction streams. Scheduled multi-window CI storage aggregation remains planned.
 
 ### `v1.5` — Consented Pilot & Privacy Verification Automation — Pre-Ingestion PII Scanner Implemented
 
