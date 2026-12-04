@@ -24,6 +24,13 @@ from .drift import evaluate_prediction_drift
 from .evidence import _append_with_builder as evidence_append_with_builder
 from .evidence import append as evidence_append
 from .evidence import verify_entries as evidence_verify_entries
+from .interop import (
+    evaluate_quant_ladder,
+    evaluate_refusal_retention,
+    export_hf_model_card,
+    export_llama_modelfile,
+    inspect_unsloth_artifact,
+)
 from .licensing import evaluate as evaluate_license
 from .lockfile import create_lockfile, verify_lockfile
 from .open_weights import (
@@ -139,11 +146,15 @@ __all__ = [
     "evaluate_policy_bundle",
     "evaluate_prediction_drift",
     "evaluate_promotion",
+    "evaluate_quant_ladder",
+    "evaluate_refusal_retention",
     "evaluate_trajectories",
     "evidence_append",
     "evidence_append_with_builder",
     "evidence_verify_entries",
     "export_bundle",
+    "export_hf_model_card",
+    "export_llama_modelfile",
     "extract_verified_license_attachment",
     "fleiss_kappa",
     "generate_audit_report",
@@ -153,6 +164,7 @@ __all__ = [
     "inspect_gguf",
     "inspect_run",
     "inspect_safetensors",
+    "inspect_unsloth_artifact",
     "inspect_weights",
     "list_models",
     "list_runs",

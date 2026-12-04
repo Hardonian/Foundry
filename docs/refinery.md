@@ -205,6 +205,11 @@ hfoundry weights inspect adapter.safetensors --emit-manifest manifest.json
 hfoundry arena --task-spec spec.json --contender qwen3=qwen3.jsonl --contender smollm=smollm.jsonl --format card
 hfoundry ship --task-spec spec.json --baseline-predictions base.jsonl --model-predictions mod.jsonl --manifest manifest.json --key-file sign.pem --keyring keyring.json --worm-dir worm/ --proofpack-out pack.json --report-out report.sarif.json --report-format sarif
 hfoundry passport pack.json --out passport.svg
+hfoundry interop unsloth ./my-unsloth-lora/
+hfoundry interop abliteration --data task.jsonl --base-outputs aligned.jsonl --candidate-outputs abliterated.jsonl --labels ALLOW_PROPOSAL,DENY
+hfoundry interop quant-ladder --task-spec spec.json --reference bf16=bf16.jsonl --quant q4_k_m=q4.jsonl [--quant-gguf q4_k_m=model.gguf]
+hfoundry interop llama-pack model.gguf [--proofpack pack.json] [--require-promoted] [--modelfile-out Modelfile]
+hfoundry interop hf-card pack.json --model-id org/model --base-model Qwen/Qwen3-4B --out README.md
 hfoundry mcp generate-suite --tools-schema tools.json --out-dir mcp-suite/ [--task-id <id>] [--seed 42]
 hfoundry mcp serve [--output-root .foundry/runs]
 ```

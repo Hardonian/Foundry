@@ -27,6 +27,13 @@ from .importers import (
     import_mlflow,
     import_promptfoo,
 )
+from .interop import (
+    evaluate_quant_ladder,
+    evaluate_refusal_retention,
+    export_hf_model_card,
+    export_llama_modelfile,
+    inspect_unsloth_artifact,
+)
 from .lockfile import create_lockfile, verify_lockfile
 from .mcp_tools import FoundryMcpServer, generate_mcp_adversarial_suite
 from .open_weights import (
@@ -161,8 +168,12 @@ __all__ = [
     "evaluate_policy_bundle",
     "evaluate_prediction_drift",
     "evaluate_promotion",
+    "evaluate_quant_ladder",
+    "evaluate_refusal_retention",
     "evaluate_trajectories",
     "export_bundle",
+    "export_hf_model_card",
+    "export_llama_modelfile",
     "export_schemas",
     "fleiss_kappa",
     "generate_audit_report",
@@ -181,6 +192,7 @@ __all__ = [
     "inspect_gguf",
     "inspect_run",
     "inspect_safetensors",
+    "inspect_unsloth_artifact",
     "inspect_weights",
     "list_artifacts",
     "list_models",

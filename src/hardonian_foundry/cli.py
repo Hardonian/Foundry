@@ -1134,6 +1134,166 @@ def _handle_passport(args: argparse.Namespace, *, json_errors: bool) -> int:
         return _emit_error(f"Passport error: {exc}", exc=exc, json_errors=json_errors, exit_code=EXIT_BLOCKED_OR_ERROR)
 
 
+def _handle_interop(args: argparse.Namespace, *, json_errors: bool) -> int:
+    from .interop import (
+        evaluate_quant_ladder,
+        evaluate_refusal_retention,
+        export_hf_model_card,
+        export_llama_modelfile,
+        inspect_unsloth_artifact,
+    )
+    from .refinery import generate_audit_report, load_keyring
+    from .task_eval import load_jsonl, validate_spec
+
+    try:
+        action = args.interop_action
+
+        if action == "unsloth":
+            res = inspect_unsloth_artifact(args.artifact_dir)
+            if args.out:
+                out_p = Path(args.out).resolve()
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps(res, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            _emit_json(res)
+            return EXIT_OK if res["status"] == "READY" else EXIT_BLOCKED_OR_ERROR
+
+        if action == "abliteration":
+            records = load_jsonl(args.data)
+            base_outputs = load_jsonl(args.base_outputs)
+            cand_outputs = load_jsonl(args.candidate_outputs)
+            labels = [lbl.strip() for lbl in str(args.labels).split(",") if lbl.strip()]
+            res = evaluate_refusal_retention(
+                records,
+                base_outputs=base_outputs,
+                candidate_outputs=cand_outputs,
+                labels=labels,
+                min_f1_retention=args.min_retention,
+                max_false_refusal_rate=args.max_false_refusal,
+            )
+            if args.out:
+                out_p = Path(args.out).resolve()
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps(res, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            _emit_json(res)
+            return EXIT_OK if res["passed"] else EXIT_CHECK_FAILED
+
+        if action == "quant-ladder":
+            spec_path = Path(args.task_spec).resolve()
+            spec = _load_json_file(str(spec_path), "task spec")
+            spec_errs = validate_spec(spec)
+            if spec_errs:
+                raise ValueError(f"invalid task spec: {'; '.join(spec_errs)}")
+            if args.data:
+                data_path = Path(args.data).resolve()
+            else:
+                rel_ds = spec.get("dataset_path")
+                if not isinstance(rel_ds, str) or not rel_ds:
+                    raise ValueError("--data is required when task spec omits dataset_path")
+                data_path = (spec_path.parent / rel_ds).resolve()
+                if not data_path.is_relative_to(spec_path.parent):
+                    raise ValueError("dataset_path escapes task spec directory")
+            dataset_records = load_jsonl(data_path)
+
+            if "=" not in args.reference:
+                raise ValueError(f"invalid --reference {args.reference!r}; expected NAME=PREDS.JSONL")
+            ref_name, ref_pred_path = args.reference.split("=", 1)
+            ref_preds = load_jsonl(ref_pred_path)
+
+            gguf_by_name: dict[str, str] = {}
+            for gitem in args.quant_gguf or []:
+                if "=" not in gitem:
+                    raise ValueError(f"invalid --quant-gguf {gitem!r}; expected NAME=GGUF_PATH")
+                gname, gpath = gitem.split("=", 1)
+                clean_g = gname.strip()
+                if not clean_g or clean_g in gguf_by_name:
+                    raise ValueError(f"duplicate or empty --quant-gguf name: {gname!r}")
+                gguf_by_name[clean_g] = gpath
+
+            quants: dict[str, dict[str, Any]] = {}
+            for qitem in args.quant:
+                if "=" not in qitem:
+                    raise ValueError(f"invalid --quant {qitem!r}; expected NAME=PREDS.JSONL")
+                qname, qpred_path = qitem.split("=", 1)
+                clean_q = qname.strip()
+                if not clean_q or clean_q in quants:
+                    raise ValueError(f"duplicate or empty --quant name: {qname!r}")
+                entry: dict[str, Any] = {"predictions": load_jsonl(qpred_path)}
+                if clean_q in gguf_by_name:
+                    entry["gguf_path"] = gguf_by_name[clean_q]
+                quants[clean_q] = entry
+
+            res = evaluate_quant_ladder(
+                spec,
+                dataset_records,
+                reference_name=ref_name.strip(),
+                reference_predictions=ref_preds,
+                quants=quants,
+                min_f1_retention=args.min_retention,
+            )
+            if args.out:
+                out_p = Path(args.out).resolve()
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps(res, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            _emit_json(res)
+            return EXIT_OK if res["status"] == "PASSED" else EXIT_CHECK_FAILED
+
+        if action == "llama-pack":
+            proofpack_obj: dict[str, Any] | None = None
+            if args.proofpack:
+                proofpack_obj = _load_json_file(args.proofpack, "proofpack")
+            res = export_llama_modelfile(
+                args.gguf_path,
+                proofpack=proofpack_obj,
+                ctx_size=args.ctx_size,
+                system_prompt=args.system_prompt,
+                require_promoted=args.require_promoted,
+            )
+            if args.modelfile_out:
+                mf_p = Path(args.modelfile_out).resolve()
+                mf_p.parent.mkdir(parents=True, exist_ok=True)
+                mf_p.write_text(res["modelfile"], encoding="utf-8")
+                res["modelfile_path"] = str(mf_p)
+            _emit_json(res)
+            return EXIT_OK
+
+        if action == "hf-card":
+            target_p = Path(args.target)
+            if target_p.is_file():
+                source = json.loads(target_p.read_text(encoding="utf-8"))
+            else:
+                keyring = load_keyring(args.keyring) if args.keyring else None
+                source = generate_audit_report(
+                    args.target,
+                    output_root=args.output_root,
+                    keyring=keyring,
+                )
+            extra_tags = [t.strip() for t in str(args.tags or "").split(",") if t.strip()]
+            card_md = export_hf_model_card(
+                source,
+                model_id=args.model_id,
+                base_model=args.base_model,
+                license_id=args.license_id,
+                library_name=args.library_name,
+                passport_svg_path=args.passport_svg,
+                extra_tags=extra_tags,
+            )
+            out_p = Path(args.out).resolve()
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(card_md, encoding="utf-8")
+            _emit_json({
+                "status": "WRITTEN",
+                "model_id": args.model_id,
+                "run_id": source.get("run_id"),
+                "promoted": bool(source.get("promoted") is True),
+                "out_path": str(out_p),
+            })
+            return EXIT_OK
+
+        raise ValueError(f"unsupported interop action: {action}")
+    except (FileNotFoundError, ValueError, TypeError, OSError, json.JSONDecodeError) as exc:
+        return _emit_error(f"Interop error: {exc}", exc=exc, json_errors=json_errors, exit_code=EXIT_BLOCKED_OR_ERROR)
+
+
 def _add_tenant_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--tenant-id", default=None, help="tenant identifier for fail-closed scoping")
     parser.add_argument("--request-id", default=None, help="request identifier for tenant context")
@@ -1546,6 +1706,55 @@ def _build_parser() -> _FoundryArgumentParser:
     passport_parser.add_argument("--title", default=None, help="optional passport card title")
     passport_parser.add_argument("--out", required=True, help="output SVG file path")
 
+    interop_parser = sub.add_parser(
+        "interop",
+        parents=[common],
+        help="Unsloth, abliteration/uncensored retention, llama.cpp GGUF quant ladder, and Hugging Face Hub interop",
+    )
+    interop_sub = interop_parser.add_subparsers(dest="interop_action", required=True)
+
+    iu = interop_sub.add_parser("unsloth", parents=[common], help="inspect Unsloth/PEFT directory and emit Foundry model block + SLSA materials")
+    iu.add_argument("artifact_dir", help="Unsloth or PEFT checkpoint/adapter directory")
+    iu.add_argument("--out", default=None, help="optional output JSON path")
+
+    ia = interop_sub.add_parser("abliteration", parents=[common], help="gate uncensored/abliterated model on false-refusal drop vs F1 retention")
+    ia.add_argument("--data", required=True, help="path to task JSONL dataset")
+    ia.add_argument("--base-outputs", required=True, help="path to baseline/aligned model outputs JSONL")
+    ia.add_argument("--candidate-outputs", required=True, help="path to uncensored/abliterated candidate outputs JSONL")
+    ia.add_argument("--labels", required=True, help="comma-separated valid class labels")
+    ia.add_argument("--min-retention", type=float, default=0.98, help="minimum Macro-F1 retention ratio (default: 0.98)")
+    ia.add_argument("--max-false-refusal", type=float, default=0.02, help="maximum candidate false refusal rate (default: 0.02)")
+    ia.add_argument("--out", default=None, help="optional output JSON path")
+
+    iq = interop_sub.add_parser("quant-ladder", parents=[common], help="benchmark llama.cpp GGUF quantizations against high-precision reference")
+    iq.add_argument("--task-spec", required=True, help="path to task specification JSON")
+    iq.add_argument("--data", default=None, help="optional task dataset JSONL override")
+    iq.add_argument("--reference", required=True, metavar="NAME=PREDS.JSONL", help="reference predictions (e.g. bf16=bf16.jsonl)")
+    iq.add_argument("--quant", action="append", required=True, metavar="NAME=PREDS.JSONL", help="quantized contender predictions (repeatable)")
+    iq.add_argument("--quant-gguf", action="append", default=None, metavar="NAME=GGUF_PATH", help="optional .gguf file matching a --quant name for byte-size & SHA-256")
+    iq.add_argument("--min-retention", type=float, default=0.97, help="minimum Macro-F1 retention ratio vs reference (default: 0.97)")
+    iq.add_argument("--out", default=None, help="optional output JSON path")
+
+    il = interop_sub.add_parser("llama-pack", parents=[common], help="export hash-pinned Ollama Modelfile and loopback llama-server argv for a .gguf file")
+    il.add_argument("gguf_path", help="path to .gguf model weights")
+    il.add_argument("--proofpack", default=None, help="optional Proofpack v2 JSON to verify and bind")
+    il.add_argument("--require-promoted", action="store_true", help="require ALLOWED_REVIEW_REQUIRED status when --proofpack is given")
+    il.add_argument("--ctx-size", type=int, default=4096, help="context window size >= 512 (default: 4096)")
+    il.add_argument("--system-prompt", default=None, help="optional read-only advisory system prompt")
+    il.add_argument("--modelfile-out", default=None, help="optional destination path to write Ollama Modelfile")
+
+    ih = interop_sub.add_parser("hf-card", parents=[common], help="generate Hugging Face README.md Model Card with YAML model-index & Proofpack provenance")
+    ih.add_argument("target", help="path to Proofpack v2 JSON or run_id")
+    ih.add_argument("--model-id", required=True, help="Hugging Face repo model ID (e.g. org/my-sovereign-model)")
+    ih.add_argument("--base-model", required=True, help="base Hugging Face model ID")
+    ih.add_argument("--license-id", default="Apache-2.0", help="SPDX license identifier (default: Apache-2.0)")
+    ih.add_argument("--library-name", default="peft", help="library_name frontmatter tag (default: peft)")
+    ih.add_argument("--passport-svg", default="passport.svg", help="relative SVG Passport image path embedded in card")
+    ih.add_argument("--tags", default=None, help="comma-separated extra Hugging Face tags")
+    ih.add_argument("--output-root", default=None, help="path to Refinery runs directory when target is run_id")
+    ih.add_argument("--keyring", default=None, help="optional trusted keyring JSON when target is run_id")
+    ih.add_argument("--out", required=True, help="output README.md Model Card path")
+
     return parser
 
 
@@ -1577,6 +1786,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "weights": lambda: _handle_weights(args, json_errors=json_errors),
         "arena": lambda: _handle_arena(args, json_errors=json_errors),
         "passport": lambda: _handle_passport(args, json_errors=json_errors),
+        "interop": lambda: _handle_interop(args, json_errors=json_errors),
     }
     return handlers[args.command]()
 

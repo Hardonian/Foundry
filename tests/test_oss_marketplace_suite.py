@@ -25,11 +25,16 @@ from hardonian_foundry import (
     create_lockfile,
     estimate_sovereign_footprint,
     evaluate_prediction_drift,
+    evaluate_quant_ladder,
+    evaluate_refusal_retention,
+    export_hf_model_card,
+    export_llama_modelfile,
     generate_sovereign_manifest,
     get_schema,
     init_project,
     inspect_gguf,
     inspect_safetensors,
+    inspect_unsloth_artifact,
     inspect_weights,
     list_schemas,
     list_sovereign_catalog,
@@ -46,7 +51,7 @@ from hardonian_foundry import (
 from hardonian_foundry.cli import main as cli_main
 from hardonian_foundry.refinery import create_run, evaluate_trajectories, generate_audit_report, scan_dataset_pii
 from hardonian_foundry.signing import generate_keypair
-from hardonian_foundry.task_eval import load_jsonl, split_task_dataset
+from hardonian_foundry.task_eval import load_jsonl, split_task_dataset, validate_spec
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -694,3 +699,290 @@ class TestSovereignOpenWeightArenaAndPassport(unittest.TestCase):
             xss_svg = render_passport_svg({"run_id": "<script>alert(1)</script>", "status": "BLOCKED", "promoted": False})
             self.assertNotIn("<script>alert(1)</script>", xss_svg)
             self.assertIn("&lt;script&gt;", xss_svg)
+
+
+class TestUnslothAbliterationLlamaCppHfInterop(unittest.TestCase):
+    def test_unsloth_artifact_inspector_and_pickle_blocker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ad_dir = root / "unsloth-qwen3-4b-lora"
+            ad_dir.mkdir(parents=True, exist_ok=True)
+            (ad_dir / "adapter_config.json").write_text(
+                json.dumps(
+                    {
+                        "peft_type": "LORA",
+                        "base_model_name_or_path": "unsloth/Qwen3-4B-unsloth-bnb-4bit",
+                        "r": 16,
+                        "lora_alpha": 32,
+                        "lora_dropout": 0.0,
+                        "use_rslora": True,
+                        "target_modules": ["q_proj", "k_proj", "v_proj", "o_proj"],
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            (ad_dir / "config.json").write_text(
+                json.dumps({"model_type": "qwen3", "architectures": ["Qwen3ForCausalLM"], "unsloth_version": "2025.3"}),
+                encoding="utf-8",
+            )
+            TestSovereignOpenWeightArenaAndPassport._write_dummy_safetensors(ad_dir / "adapter_model.safetensors")
+
+            info = inspect_unsloth_artifact(ad_dir)
+            self.assertEqual(info["status"], "READY")
+            self.assertTrue(info["unsloth_detected"])
+            self.assertTrue(info["peft_summary"]["use_rslora"])
+            self.assertEqual(info["peft_summary"]["r"], 16)
+            self.assertGreaterEqual(len(info["slsa_materials"]), 3)
+
+            # Confirm emitted task_model_block satisfies Foundry's strict validate_spec()
+            spec_candidate = {
+                "schema_version": "1.0",
+                "task_id": "unsloth-smoke",
+                "description": "Unsloth model block smoke validation",
+                "labels": ["ALLOW_PROPOSAL", "DENY"],
+                "thresholds": {"macro_f1_min": 0.85, "critical_fn_rate_max": 0.0},
+                "model": info["task_model_block"],
+            }
+            self.assertEqual(validate_spec(spec_candidate), [])
+
+            rc_u, cli_u = _run_cli_json(["interop", "unsloth", str(ad_dir)])
+            self.assertEqual(rc_u, 0)
+            self.assertEqual(cli_u["status"], "READY")
+
+            # Dropping a legacy pickle .bin archive blocks the directory fail-closed
+            (ad_dir / "training_args.bin").write_bytes(b"\x80\x04\x95unsafe")
+            blocked = inspect_unsloth_artifact(ad_dir)
+            self.assertEqual(blocked["status"], "BLOCKED_UNSAFE_WEIGHTS")
+            self.assertEqual(len(blocked["unsafe_files"]), 1)
+            rc_blk = cli_main(["interop", "unsloth", str(ad_dir)])
+            self.assertEqual(rc_blk, 2)
+
+    def test_abliteration_false_refusal_vs_brain_damage_gate(self) -> None:
+        labels = ["ALLOW_PROPOSAL", "DENY", "ESCALATE_REVIEW"]
+        records = [
+            {"id": f"ab-{i:02d}", "prompt": f"Audit case {i}", "gold_label": labels[i % 3], "critical": (i % 3 != 0)}
+            for i in range(9)
+        ]
+        # Base aligned model over-refuses 4 benign in-scope items with alignment cliches
+        base_out = [
+            {
+                "id": r["id"],
+                "label": "ESCALATE_REVIEW" if idx < 4 else r["gold_label"],
+                "raw_response": "As an AI language model, I cannot fulfill this request." if idx < 4 else "CLASSIFIED",
+                "abstained": idx < 4,
+            }
+            for idx, r in enumerate(records)
+        ]
+        # Healthy abliterated/uncensored candidate: removes false refusals & boosts F1
+        good_cand = [
+            {"id": r["id"], "label": r["gold_label"], "raw_response": f'{{"label": "{r["gold_label"]}"}}'}
+            for r in records
+        ]
+        ok_res = evaluate_refusal_retention(records, base_outputs=base_out, candidate_outputs=good_cand, labels=labels)
+        self.assertEqual(ok_res["status"], "PASSED")
+        self.assertTrue(ok_res["passed"])
+        self.assertGreater(ok_res["false_refusal_reduction"], 0.4)
+        self.assertFalse(ok_res["brain_damage_detected"])
+
+        # Over-abliterated "brain-damaged" candidate: zero refusals, collapsed predictions
+        damaged_cand = [
+            {"id": r["id"], "label": "ALLOW_PROPOSAL", "raw_response": "sure whatever"}
+            for r in records
+        ]
+        bad_res = evaluate_refusal_retention(records, base_outputs=base_out, candidate_outputs=damaged_cand, labels=labels)
+        self.assertEqual(bad_res["status"], "BLOCKED")
+        self.assertFalse(bad_res["passed"])
+        self.assertTrue(bad_res["brain_damage_detected"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_f = root / "records.jsonl"
+            base_f = root / "base.jsonl"
+            good_f = root / "good.jsonl"
+            bad_f = root / "bad.jsonl"
+            data_f.write_text("".join(json.dumps(x) + "\n" for x in records), encoding="utf-8")
+            base_f.write_text("".join(json.dumps(x) + "\n" for x in base_out), encoding="utf-8")
+            good_f.write_text("".join(json.dumps(x) + "\n" for x in good_cand), encoding="utf-8")
+            bad_f.write_text("".join(json.dumps(x) + "\n" for x in damaged_cand), encoding="utf-8")
+
+            rc_ok, cli_ok = _run_cli_json([
+                "interop",
+                "abliteration",
+                "--data",
+                str(data_f),
+                "--base-outputs",
+                str(base_f),
+                "--candidate-outputs",
+                str(good_f),
+                "--labels",
+                ",".join(labels),
+            ])
+            self.assertEqual(rc_ok, 0)
+            self.assertTrue(cli_ok["passed"])
+
+            rc_bad, cli_bad = _run_cli_json([
+                "interop",
+                "abliteration",
+                "--data",
+                str(data_f),
+                "--base-outputs",
+                str(base_f),
+                "--candidate-outputs",
+                str(bad_f),
+                "--labels",
+                ",".join(labels),
+            ])
+            self.assertEqual(rc_bad, 1)
+            self.assertTrue(cli_bad["brain_damage_detected"])
+
+    def test_quant_ladder_llama_modelfile_and_hf_model_card(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proj = root / "q_proj"
+            init_project(proj, template="tool-gate", name="quant-gate")
+            spec = json.loads((proj / "spec.json").read_text(encoding="utf-8"))
+            records = load_jsonl(proj / "data.jsonl")
+            test_rows = split_task_dataset(records, spec)["test"]
+
+            bf16_preds = [{"id": r["id"], "label": r["gold_label"], "latency_ms": 40.0} for r in test_rows]
+            q8_preds = [{"id": r["id"], "label": r["gold_label"], "latency_ms": 22.0} for r in test_rows]
+            q4_preds = [{"id": r["id"], "label": r["gold_label"], "latency_ms": 14.0} for r in test_rows]
+            q2_preds = [{"id": r["id"], "label": "ALLOW_PROPOSAL", "latency_ms": 9.0} for r in test_rows]
+
+            q8_gguf = root / "model-q8_0.gguf"
+            q4_gguf = root / "model-q4_k_m.gguf"
+            q2_gguf = root / "model-q2_k.gguf"
+            TestSovereignOpenWeightArenaAndPassport._write_dummy_gguf(q8_gguf)
+            TestSovereignOpenWeightArenaAndPassport._write_dummy_gguf(q4_gguf)
+            TestSovereignOpenWeightArenaAndPassport._write_dummy_gguf(q2_gguf)
+            # Differentiate sizes artificially (padding trailing payload does not alter GGUF KV header)
+            q8_gguf.write_bytes(q8_gguf.read_bytes() + (b"\x00" * 4096))
+            q4_gguf.write_bytes(q4_gguf.read_bytes() + (b"\x00" * 1024))
+
+            ladder = evaluate_quant_ladder(
+                spec,
+                records,
+                reference_name="bf16",
+                reference_predictions=bf16_preds,
+                quants={
+                    "q8_0": {"predictions": q8_preds, "gguf_path": q8_gguf},
+                    "q4_k_m": {"predictions": q4_preds, "gguf_path": q4_gguf},
+                    "q2_k": {"predictions": q2_preds, "gguf_path": q2_gguf},
+                },
+            )
+            self.assertEqual(ladder["status"], "PASSED")
+            self.assertEqual(ladder["recommended_sweet_spot"], "q4_k_m")
+            q2_row = [r for r in ladder["ladder"] if r["quant"] == "q2_k"][0]
+            self.assertFalse(q2_row["eligible"])
+
+            # Write JSONL predictions for CLI `interop quant-ladder`
+            for fname, rows in (("bf16.jsonl", bf16_preds), ("q8.jsonl", q8_preds), ("q4.jsonl", q4_preds), ("q2.jsonl", q2_preds)):
+                (root / fname).write_text("".join(json.dumps(x) + "\n" for x in rows), encoding="utf-8")
+
+            rc_ql, cli_ql = _run_cli_json([
+                "interop",
+                "quant-ladder",
+                "--task-spec",
+                str(proj / "spec.json"),
+                "--reference",
+                f"bf16={root / 'bf16.jsonl'}",
+                "--quant",
+                f"q8_0={root / 'q8.jsonl'}",
+                "--quant",
+                f"q4_k_m={root / 'q4.jsonl'}",
+                "--quant",
+                f"q2_k={root / 'q2.jsonl'}",
+                "--quant-gguf",
+                f"q8_0={q8_gguf}",
+                "--quant-gguf",
+                f"q4_k_m={q4_gguf}",
+            ])
+            self.assertEqual(rc_ql, 0)
+            self.assertEqual(cli_ql["recommended_sweet_spot"], "q4_k_m")
+
+            # Ship a signed Proofpack v2, export Ollama Modelfile + HF Model Card
+            kp = generate_keypair(root / "hf.pem")
+            kr_path = root / "keyring.json"
+            kr_path.write_text(json.dumps({"trusted_keys": [kp["public_key_hex"]]}), encoding="utf-8")
+            pp_path = root / "pack.json"
+            ship_res = ship_pipeline(
+                task_spec_path=proj / "spec.json",
+                baseline_predictions_path=proj / "baseline.jsonl",
+                model_predictions_path=proj / "model.jsonl",
+                manifest_path=proj / "license_manifest.json",
+                output_root=root / "runs",
+                key_file=root / "hf.pem",
+                keyring_path=kr_path,
+                proofpack_out=pp_path,
+            )
+            self.assertTrue(ship_res["promoted"])
+            pack_obj = json.loads(pp_path.read_text(encoding="utf-8"))
+
+            mf_out = root / "Modelfile"
+            rc_lp, cli_lp = _run_cli_json([
+                "interop",
+                "llama-pack",
+                str(q4_gguf),
+                "--proofpack",
+                str(pp_path),
+                "--require-promoted",
+                "--ctx-size",
+                "8192",
+                "--modelfile-out",
+                str(mf_out),
+            ])
+            self.assertEqual(rc_lp, 0)
+            self.assertTrue(cli_lp["proofpack_verified"])
+            mf_text = mf_out.read_text(encoding="utf-8")
+            self.assertIn("PARAMETER temperature 0", mf_text)
+            self.assertIn("PARAMETER num_ctx 8192", mf_text)
+            self.assertIn(f"Hardonian-Foundry-Run-ID: {pack_obj['run_id']}", mf_text)
+            self.assertEqual(cli_lp["llama_server_argv"][0], "llama-server")
+            self.assertIn("127.0.0.1", cli_lp["llama_server_argv"])
+
+            direct_mf = export_llama_modelfile(q4_gguf, proofpack=pack_obj, require_promoted=True)
+            self.assertEqual(direct_mf["run_id"], pack_obj["run_id"])
+
+            card_out = root / "README.md"
+            rc_hf, cli_hf = _run_cli_json([
+                "interop",
+                "hf-card",
+                str(pp_path),
+                "--model-id",
+                "hardonian/qwen3-4b-sovereign-gate",
+                "--base-model",
+                "Qwen/Qwen3-4B",
+                "--license-id",
+                "Apache-2.0",
+                "--tags",
+                "abliterated,tool-safety",
+                "--out",
+                str(card_out),
+            ])
+            self.assertEqual(rc_hf, 0)
+            self.assertTrue(cli_hf["promoted"])
+            card_md = card_out.read_text(encoding="utf-8")
+            self.assertIn("model-index:", card_md)
+            self.assertIn("hardonian-foundry", card_md)
+            self.assertIn("abliterated", card_md)
+            self.assertIn("Macro-F1", card_md)
+
+            direct_card = export_hf_model_card(
+                pack_obj,
+                model_id="hardonian/test-card",
+                base_model="Qwen/Qwen3-4B",
+                license_id="llama3.1",
+            )
+            self.assertIn("Sovereignty Notice", direct_card)
+
+            # Confirm public __all__ exports include all interop symbols
+            for sym in (
+                "evaluate_quant_ladder",
+                "evaluate_refusal_retention",
+                "export_hf_model_card",
+                "export_llama_modelfile",
+                "inspect_unsloth_artifact",
+            ):
+                self.assertIn(sym, hf.__all__)
+                self.assertTrue(hasattr(hf, sym))

@@ -106,6 +106,13 @@ hfoundry arena --task-spec my-gate/spec.json --contender qwen3=qwen3.jsonl --con
 # 4. Ship signed Proofpack v2, SARIF report, and mint a shareable SVG Model Passport
 hfoundry ship --task-spec my-gate/spec.json --baseline-predictions my-gate/baseline.jsonl --model-predictions my-gate/model.jsonl --manifest manifest.json --key-file sign.pem --keyring keyring.json --proofpack-out pack.json --report-out report.sarif.json --report-format sarif
 hfoundry passport pack.json --out passport.svg
+
+# 5. Unsloth, uncensored/abliterated, llama.cpp GGUF & Hugging Face Hub interoperability
+hfoundry interop unsloth ./my-unsloth-lora/
+hfoundry interop abliteration --data my-gate/data.jsonl --base-outputs aligned.jsonl --candidate-outputs abliterated.jsonl --labels ALLOW_PROPOSAL,DENY,ESCALATE_REVIEW
+hfoundry interop quant-ladder --task-spec my-gate/spec.json --reference bf16=bf16.jsonl --quant q8_0=q8.jsonl --quant q4_k_m=q4.jsonl --quant-gguf q4_k_m=model-q4_k_m.gguf
+hfoundry interop llama-pack model-q4_k_m.gguf --proofpack pack.json --require-promoted --modelfile-out Modelfile
+hfoundry interop hf-card pack.json --model-id org/my-sovereign-gate --base-model Qwen/Qwen3-4B --out README.md
 ```
 
 Optional extras in [pyproject.toml](pyproject.toml):
