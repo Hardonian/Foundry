@@ -87,11 +87,14 @@ def _extract_cryptographic_receipt(
     }
 
 
-def _resolve_keyring_policy(keyring: Any) -> dict[str, Any]:
+def _resolve_keyring_policy(keyring: Any, crl: Any = None) -> dict[str, Any]:
+    raw: Any
     if isinstance(keyring, (str, Path)):
         raw = json.loads(Path(keyring).read_text(encoding="utf-8"))
-        return parse_keyring(raw)
-    return parse_keyring(keyring)
+    else:
+        raw = keyring
+    effective = signing.merge_crl(raw, crl) if crl is not None else raw
+    return parse_keyring(effective)
 
 
 def build_proofpack(
@@ -99,6 +102,7 @@ def build_proofpack(
     *,
     output_root: str | Path | None = None,
     keyring: Any = None,
+    crl: Any = None,
     expected_head: str | None = None,
     expected_count: int | None = None,
     tenant_context: TenantContext | None = None,
@@ -111,6 +115,7 @@ def build_proofpack(
         run_id,
         output_root=output_root,
         keyring=keyring,
+        crl=crl,
         expected_head=expected_head,
         expected_count=expected_count,
         tenant_context=tenant_context,
@@ -175,6 +180,7 @@ def verify_proofpack(
     *,
     require_promoted: bool = False,
     keyring: Any = None,
+    crl: Any = None,
     expected_head: str | None = None,
 ) -> dict[str, Any]:
     """Verify a Proofpack v2 canonical digest, safety invariants, anchor head, and Ed25519 receipt."""
@@ -260,10 +266,10 @@ def verify_proofpack(
             errors.append("signing backend unavailable: install hardonian-foundry[signing] to verify signatures")
         else:
             try:
-                policy = _resolve_keyring_policy(keyring)
+                policy = _resolve_keyring_policy(keyring, crl=crl)
             except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
                 policy = None
-                errors.append(f"invalid keyring for offline proofpack verification: {exc}")
+                errors.append(f"invalid keyring or CRL for offline proofpack verification: {exc}")
 
             if policy is not None:
                 receipt = data.get("cryptographic_receipt")
@@ -274,6 +280,7 @@ def verify_proofpack(
                         errors.append("cryptographic_receipt ledger_head mismatch")
                     key_by_hex = {k["public_key_hex"]: k for k in policy["keys"]}
                     verified_roles: set[str] = set()
+                    verified_orgs: set[str] = set()
                     for sig in receipt["signatures"]:
                         if not isinstance(sig, dict):
                             continue
@@ -284,6 +291,16 @@ def verify_proofpack(
                         if kmeta.get("revoked"):
                             errors.append(f"embedded signature key {pub[:12]} has been revoked")
                             continue
+                        exp_ts = kmeta.get("expires_at")
+                        if exp_ts is not None:
+                            sig_ts = sig.get("created_at")
+                            try:
+                                if sig_ts is None or signing.normalize_utc_timestamp(sig_ts) > signing.normalize_utc_timestamp(exp_ts):
+                                    errors.append(f"embedded signature key {pub[:12]} expired at {exp_ts}")
+                                    continue
+                            except ValueError:
+                                errors.append(f"embedded signature key {pub[:12]} has invalid timestamp")
+                                continue
                         if sig.get("run_sha256") != receipt.get("run_sha256"):
                             errors.append("embedded signature run_sha256 mismatch")
                             continue
@@ -298,16 +315,31 @@ def verify_proofpack(
                             verified_signers.append(pub)
                             if kmeta.get("role"):
                                 verified_roles.add(kmeta["role"])
+                            if kmeta.get("org"):
+                                verified_orgs.add(kmeta["org"])
 
                     req_sigs = int(policy["required_signatures"])
                     missing_roles = sorted(set(policy["required_roles"]) - verified_roles)
+                    missing_orgs = sorted(set(policy.get("required_orgs", [])) - verified_orgs)
+                    min_orgs = int(policy.get("min_distinct_orgs", 0))
                     if len(verified_signers) < req_sigs:
                         errors.append(
                             f"offline signature quorum not met: verified {len(verified_signers)}, required {req_sigs}"
                         )
                     if missing_roles:
                         errors.append(f"offline signature missing required roles: {', '.join(missing_roles)}")
-                    if len(verified_signers) >= req_sigs and not missing_roles:
+                    if missing_orgs:
+                        errors.append(f"offline signature missing required orgs: {', '.join(missing_orgs)}")
+                    if len(verified_orgs) < min_orgs:
+                        errors.append(
+                            f"offline signature distinct org quorum not met: verified {len(verified_orgs)}, required {min_orgs}"
+                        )
+                    if (
+                        len(verified_signers) >= req_sigs
+                        and not missing_roles
+                        and not missing_orgs
+                        and len(verified_orgs) >= min_orgs
+                    ):
                         signature_verified = True
 
     ok = not errors

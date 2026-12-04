@@ -56,6 +56,8 @@ jobs:
           .release-venv/bin/python -m pip install --quiet --upgrade "pip>=26.2"
           .release-venv/bin/pip install --quiet dist/*.whl
           .release-venv/bin/foundry --version
+          .release-venv/bin/hfoundry --version
+          .release-venv/bin/foundry-verify --help
           .release-venv/bin/foundry doctor --verbose
           .release-venv/bin/foundry demo
       - name: Replay signed evidence from the release sdist with the installed wheel

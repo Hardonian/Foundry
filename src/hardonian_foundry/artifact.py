@@ -121,6 +121,8 @@ def add_artifact(
     name: str | None = None,
     kind: str = "model_artifact",
     run_id: str | None = None,
+    spdx_license: str | None = None,
+    license_path: str | Path | None = None,
 ) -> ArtifactEntry:
     """Ingest a file into the content-addressed store and write its SHA-256 metadata."""
     src = Path(source_path).resolve()
@@ -130,6 +132,13 @@ def add_artifact(
         raise ValueError(f"invalid artifact name: {clean_name!r}")
     clean_kind = _validate_label(kind, "kind", MAX_KIND)
     clean_run_id = validate_run_id(run_id) if run_id is not None else None
+    clean_spdx = _validate_label(spdx_license, "spdx_license", 64) if spdx_license is not None else None
+    license_sha: str | None = None
+    if license_path is not None:
+        lic_src = Path(license_path).resolve()
+        if not lic_src.is_file():
+            raise FileNotFoundError(f"license file not found: {license_path}")
+        license_sha, _ = sha256_file(lic_src)
 
     root = _resolve_store_dir(store_dir=store_dir, output_root=output_root)
     blobs_dir = root / "blobs" / "sha256"
@@ -159,6 +168,10 @@ def add_artifact(
         "blob_relpath": blob_rel,
         "blob_path": str(blob_path),
     }
+    if clean_spdx is not None:
+        entry["spdx_license"] = clean_spdx
+    if license_sha is not None:
+        entry["license_sha256"] = license_sha
     meta_path = meta_dir / f"{digest_hex}.json"
     _atomic_write_bytes(meta_path, (json.dumps(entry, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     return entry

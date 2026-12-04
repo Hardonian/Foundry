@@ -118,7 +118,7 @@ Pass the recorded anchor digest to `inspect`, `promote`, `report`, `proofpack`, 
 Manages local content-addressed artifacts with SHA-256 verification and SLSA/in-toto build provenance statements:
 
 ```sh
-foundry refinery artifact add <file> [--store-dir <dir>] [--name <label>] [--kind <type>] [--run-id <run_id>]
+foundry refinery artifact add <file> [--store-dir <dir>] [--name <label>] [--kind <type>] [--run-id <run_id>] [--spdx-license <id>] [--license-file <path>]
 foundry refinery artifact verify <target> [--expected-sha256 <hex>] [--store-dir <dir>]
 foundry refinery artifact list [--store-dir <dir>] [--run-id <run_id>]
 foundry refinery artifact attest <file> [--builder-id <id>] [--run-id <run_id>] [--material URI=SHA256 ...] [--out att.json]
@@ -139,7 +139,7 @@ Evaluates whether a candidate model run possesses all required evidence for prom
 When any required evidence is missing or unverified, the gate reports `missing_evidence` and exits with code `2`. When everything verifies, the decision is `ALLOWED_REVIEW_REQUIRED` (exit `0`) — a human still signs off; the gate never auto-promotes.
 
 ```sh
-foundry refinery promote <run_id> --output-root .foundry/runs --keyring keyring.json [--expected-head <hex>] [--expected-count <n>] [--anchor <anchor.json>] [--tenant-id <id>] [--request-id <id>]
+foundry refinery promote <run_id> --output-root .foundry/runs --keyring keyring.json [--crl crl.json] [--expected-head <hex>] [--expected-count <n>] [--anchor <anchor.json>] [--tenant-id <id>] [--request-id <id>]
 ```
 
 ### 8. Signing & Keyring (`keygen`, `attach-license`, `sign`)
@@ -171,7 +171,7 @@ foundry refinery compare --task-spec spec.json [--data dataset.jsonl] --baseline
 foundry refinery scan-pii --data dataset.jsonl [--format json|sarif] [--out scan.sarif.json]
 foundry refinery eval-trajectories --trajectories trajectories.jsonl --allowed-tools read_record,list_exceptions [--forbidden-tools shell] [--format json|sarif] [--out traj.sarif.json]
 foundry refinery kappa --mode {cohen,fleiss} --input ratings.json [--min-kappa 0.75]
-foundry refinery drift --reference ref.jsonl --candidate cand.jsonl [--task-spec spec.json | --labels a,b] [--max-psi 0.25] [--max-tvd 0.20]
+foundry refinery drift --reference ref.jsonl [--candidate cand.jsonl | --window w1=w1.jsonl --window w2=w2.jsonl] [--task-spec spec.json | --labels a,b] [--max-psi 0.25] [--max-tvd 0.20]
 foundry refinery dataset-card --task-spec spec.json [--data dataset.jsonl] [--out card.md]
 ```
 

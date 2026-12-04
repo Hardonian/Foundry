@@ -30,6 +30,10 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
                     "critical_fn_rate_max": {"type": "number", "minimum": 0.0, "maximum": 1.0},
                     "invalid_output_rate_max": {"type": "number", "minimum": 0.0, "maximum": 1.0},
                     "latency_p95_ms_max": {"type": "number", "exclusiveMinimum": 0.0, "maximum": 600000.0},
+                    "ece_max": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                    "brier_max": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                    "selective_accuracy_min": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                    "per_family_accuracy_min": {},
                 },
             },
             "baseline_must_improve": {"type": "boolean"},
@@ -53,6 +57,9 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
             "notes": {"type": "string"},
             "required_signatures": {"type": "integer", "minimum": 1},
             "required_roles": {"type": "array", "items": {"type": "string"}},
+            "required_orgs": {"type": "array", "items": {"type": "string"}},
+            "min_distinct_orgs": {"type": "integer", "minimum": 1},
+            "revoked_key_ids": {"type": "array", "items": {"type": "string"}},
             "trusted_keys": {
                 "type": "array",
                 "items": {
@@ -66,6 +73,8 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
                                 "public_key_hex": {"type": "string", "pattern": _HEX64},
                                 "key_id": {"type": "string", "minLength": 1, "maxLength": 128},
                                 "role": {"type": "string", "minLength": 1, "maxLength": 64},
+                                "org": {"type": "string", "minLength": 1, "maxLength": 64},
+                                "expires_at": {"type": "string", "minLength": 1, "maxLength": 64},
                                 "revoked_at": {"type": "string", "minLength": 1, "maxLength": 64},
                                 "label": {"type": "string", "maxLength": 128},
                             },
@@ -208,6 +217,18 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
             "abstention_delta": {"type": "number", "minimum": 0.0, "maximum": 1.0},
             "alerts": {"type": "array", "items": {"type": "string"}},
             "drift_sha256": {"type": "string", "pattern": _HEX64},
+        },
+    },
+    "crl": {
+        "$schema": _DRAFT_2020_12,
+        "$id": "https://hardonian.dev/schemas/foundry/crl.v1.json",
+        "title": "Foundry Keyring Certificate Revocation List (v1.0)",
+        "type": "object",
+        "properties": {
+            "schema_version": {"type": "string"},
+            "issued_at": {"type": "string"},
+            "revoked_key_ids": {"type": "array", "items": {"type": "string"}},
+            "revoked": {"type": "array", "items": {"type": "string"}},
         },
     },
 }

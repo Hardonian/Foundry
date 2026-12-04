@@ -3,11 +3,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from . import signing
-from .pipeline import quick_gate
-from .refinery_runs import _write_json_atomic
+if TYPE_CHECKING:
+    from .signing import SignerProvider
 
 try:
     import pytest as _pytest
@@ -44,10 +43,13 @@ class FoundryGateHelper:
         split_seed: int = 42,
         model_manifest: dict[str, Any] | None = None,
         private_key_path: str | Path | None = None,
-        signer: signing.SignerProvider | None = None,
+        signer: SignerProvider | None = None,
         keyring: Any = None,
     ) -> dict[str, Any]:
         """Run Foundry quick_gate using pytest's configured output root and optional proofpack export."""
+        from .pipeline import quick_gate
+        from .refinery_runs import _write_json_atomic
+
         res = quick_gate(
             records,
             labels=labels,

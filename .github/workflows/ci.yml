@@ -39,6 +39,8 @@ jobs:
       - name: Synthetic & Refinery CLI smoke
         run: |
           foundry --version
+          hfoundry --version
+          foundry-verify --help
           foundry doctor --verbose
           foundry demo
           foundry eval
@@ -168,6 +170,8 @@ jobs:
           .wheel-venv/bin/python -m pip install --quiet --upgrade "pip>=26.2"
           .wheel-venv/bin/pip install --quiet dist/*.whl
           .wheel-venv/bin/foundry --version
+          .wheel-venv/bin/hfoundry --version
+          .wheel-venv/bin/foundry-verify --help
           .wheel-venv/bin/foundry doctor
           .wheel-venv/bin/foundry demo
       - name: Installed wheel plus packaged signed fixture regression (no checkout imports)

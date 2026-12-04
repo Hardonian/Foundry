@@ -93,6 +93,7 @@ def register_model(
     output_root: str | Path | None = None,
     registry_path: str | Path | None = None,
     keyring: Any = None,
+    crl: Any = None,
     expected_head: str | None = None,
     expected_count: int | None = None,
     tenant_context: TenantContext | None = None,
@@ -108,6 +109,7 @@ def register_model(
         clean_run_id,
         output_root=output_root,
         keyring=keyring,
+        crl=crl,
         expected_head=expected_head,
         expected_count=expected_count,
         tenant_context=tenant_context,
@@ -256,6 +258,7 @@ def verify_registry(
     output_root: str | Path | None = None,
     registry_path: str | Path | None = None,
     keyring: Any = None,
+    crl: Any = None,
     tenant_context: TenantContext | None = None,
 ) -> dict[str, Any]:
     """Verify registry SHA-256 digest and re-verify every registered run's provenance (and keyring gates)."""
@@ -306,6 +309,7 @@ def verify_registry(
                     rid,
                     output_root=eff_root,
                     keyring=keyring,
+                    crl=crl,
                     tenant_context=tenant_context,
                 )
                 if not promo["promoted"]:

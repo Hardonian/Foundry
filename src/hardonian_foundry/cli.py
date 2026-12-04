@@ -330,6 +330,7 @@ def _handle_registry(args: argparse.Namespace, *, json_errors: bool) -> int:
                 output_root=args.output_root,
                 registry_path=reg_path,
                 keyring=keyring,
+                crl=getattr(args, "crl", None),
                 tenant_context=tenant_ctx,
             )
             _emit_json(ver_res)
@@ -364,6 +365,7 @@ def _handle_registry(args: argparse.Namespace, *, json_errors: bool) -> int:
             args.model_id,
             output_root=args.output_root,
             keyring=keyring,
+            crl=getattr(args, "crl", None),
             expected_head=exp_head,
             expected_count=exp_count,
             tenant_context=tenant_ctx,
@@ -375,6 +377,7 @@ def _handle_registry(args: argparse.Namespace, *, json_errors: bool) -> int:
                 output_root=args.output_root,
                 registry_path=reg_path,
                 keyring=keyring,
+                crl=getattr(args, "crl", None),
                 expected_head=exp_head,
                 expected_count=exp_count,
                 tenant_context=tenant_ctx,
@@ -475,10 +478,18 @@ def _handle_refinery(args: argparse.Namespace, *, json_errors: bool) -> int:
                     output_root=args.output_root,
                     model_manifest=manifest,
                     task_spec=spec,
+                    lockfiles=getattr(args, "lockfiles", None),
+                    workspace_dir=getattr(args, "workspace_dir", None),
                 )
             else:
                 records = _load_json_file(args.data, "dataset") if args.data else None
-                pre_res = run_preflight(dataset=records, output_root=args.output_root, model_manifest=manifest)
+                pre_res = run_preflight(
+                    dataset=records,
+                    output_root=args.output_root,
+                    model_manifest=manifest,
+                    lockfiles=getattr(args, "lockfiles", None),
+                    workspace_dir=getattr(args, "workspace_dir", None),
+                )
             _emit_json(pre_res)
             return EXIT_OK if pre_res["status"] == "PASSED" else EXIT_CHECK_FAILED
 
@@ -540,6 +551,7 @@ def _handle_refinery(args: argparse.Namespace, *, json_errors: bool) -> int:
                 args.run_id,
                 output_root=args.output_root,
                 keyring=keyring,
+                crl=getattr(args, "crl", None),
                 expected_head=exp_head,
                 expected_count=exp_count,
                 tenant_context=tenant_ctx,
@@ -637,6 +649,7 @@ def _handle_refinery(args: argparse.Namespace, *, json_errors: bool) -> int:
                 args.run_id,
                 output_root=args.output_root,
                 keyring=keyring,
+                crl=getattr(args, "crl", None),
                 expected_head=exp_head,
                 expected_count=exp_count,
                 tenant_context=tenant_ctx,
@@ -693,6 +706,7 @@ def _handle_refinery(args: argparse.Namespace, *, json_errors: bool) -> int:
                 args.run_id,
                 output_root=args.output_root,
                 keyring=keyring,
+                crl=getattr(args, "crl", None),
                 expected_head=exp_head,
                 expected_count=exp_count,
                 tenant_context=tenant_ctx,
@@ -707,6 +721,7 @@ def _handle_refinery(args: argparse.Namespace, *, json_errors: bool) -> int:
                 args.proofpack_path,
                 require_promoted=args.require_promoted,
                 keyring=getattr(args, "keyring", None),
+                crl=getattr(args, "crl", None),
                 expected_head=getattr(args, "expected_head", None),
             )
             _emit_json(vp_res)
@@ -759,7 +774,7 @@ def _handle_refinery(args: argparse.Namespace, *, json_errors: bool) -> int:
             return EXIT_OK if traj_res["passed"] else EXIT_BLOCKED_OR_ERROR
 
         if action == "drift":
-            from .drift import evaluate_prediction_drift
+            from .drift import evaluate_drift_series, evaluate_prediction_drift
 
             if args.task_spec:
                 spec_obj = _load_json_file(args.task_spec, "task spec")
@@ -772,17 +787,37 @@ def _handle_refinery(args: argparse.Namespace, *, json_errors: bool) -> int:
             else:
                 raise ValueError("drift requires --task-spec or --labels")
             ref_preds = _load_records_file(args.reference, "reference predictions")
-            cand_preds = _load_records_file(args.candidate, "candidate predictions")
-            drift_res = evaluate_prediction_drift(
-                ref_preds,
-                cand_preds,
-                labels=drift_labels,
-                max_psi=args.max_psi,
-                max_tvd=args.max_tvd,
-                max_abstention_delta=args.max_abstention_delta,
-                max_latency_p95_ratio=args.max_latency_p95_ratio,
-                max_confidence_drop=args.max_confidence_drop,
-            )
+            if getattr(args, "windows", None):
+                series_windows: list[tuple[str, list[dict[str, Any]]]] = []
+                for witem in args.windows:
+                    if "=" not in witem:
+                        raise ValueError(f"invalid --window {witem!r}; expected NAME=PREDS.JSONL")
+                    wname, wpath = witem.split("=", 1)
+                    series_windows.append((wname.strip(), _load_records_file(wpath, f"window {wname}")))
+                drift_res = evaluate_drift_series(
+                    ref_preds,
+                    series_windows,
+                    labels=drift_labels,
+                    max_psi=args.max_psi,
+                    max_tvd=args.max_tvd,
+                    max_abstention_delta=args.max_abstention_delta,
+                    max_latency_p95_ratio=args.max_latency_p95_ratio,
+                    max_confidence_drop=args.max_confidence_drop,
+                )
+            else:
+                if not args.candidate:
+                    raise ValueError("drift requires --candidate or at least one --window NAME=PATH")
+                cand_preds = _load_records_file(args.candidate, "candidate predictions")
+                drift_res = evaluate_prediction_drift(
+                    ref_preds,
+                    cand_preds,
+                    labels=drift_labels,
+                    max_psi=args.max_psi,
+                    max_tvd=args.max_tvd,
+                    max_abstention_delta=args.max_abstention_delta,
+                    max_latency_p95_ratio=args.max_latency_p95_ratio,
+                    max_confidence_drop=args.max_confidence_drop,
+                )
             _emit_json(drift_res)
             return EXIT_OK if not drift_res["drifted"] else EXIT_CHECK_FAILED
 
@@ -818,6 +853,8 @@ def _handle_refinery(args: argparse.Namespace, *, json_errors: bool) -> int:
                     name=args.name,
                     kind=args.kind,
                     run_id=args.run_id,
+                    spdx_license=getattr(args, "spdx_license", None),
+                    license_path=getattr(args, "license_file", None),
                 )
                 _emit_json(add_res)
                 return EXIT_OK
@@ -997,6 +1034,7 @@ def _handle_ship(args: argparse.Namespace, *, json_errors: bool) -> int:
             output_root=args.output_root,
             key_file=args.key_file,
             keyring_path=args.keyring,
+            crl_path=getattr(args, "crl", None),
             worm_dir=args.worm_dir,
             anchor_out=args.anchor_out,
             proofpack_out=args.proofpack_out,
@@ -1368,6 +1406,7 @@ def _build_parser() -> _FoundryArgumentParser:
     registry.add_argument("--output-root", default=None, help="path to runs directory")
     registry.add_argument("--registry-path", default=None, help="explicit path to registry.json")
     registry.add_argument("--keyring", default=None, help="trusted keyring JSON for signature verification")
+    registry.add_argument("--crl", default=None, help="optional CRL JSON revoking compromised key_ids or public_key_hexes")
     registry.add_argument("--name", default=None, help="optional model identifier alias when registering")
     registry.add_argument("--notes", default=None, help="optional registration notes")
     _add_anchor_args(registry)
@@ -1386,6 +1425,8 @@ def _build_parser() -> _FoundryArgumentParser:
     pre_parser.add_argument("--task-spec", default=None, help="path to task spec JSON")
     pre_parser.add_argument("--manifest", default=None, help="path to model licensing manifest JSON")
     pre_parser.add_argument("--output-root", default=None, help="path to runs directory")
+    pre_parser.add_argument("--lockfile", dest="lockfiles", action="append", default=None, help="lockfile path to hash into environment attestation (repeatable)")
+    pre_parser.add_argument("--workspace-dir", default=None, help="workspace directory scanned for uv.lock/requirements.txt/foundry.lock.json")
 
     run_parser = ref_sub.add_parser("run", parents=[common], help="execute end-to-end refinery vertical slice with evidence tracking")
     run_parser.add_argument("--data", default=None, help="path to JSON dataset file")
@@ -1408,6 +1449,7 @@ def _build_parser() -> _FoundryArgumentParser:
     promote_parser.add_argument("run_id", help="run identifier to evaluate for promotion")
     promote_parser.add_argument("--output-root", default=None, help="path to runs directory")
     promote_parser.add_argument("--keyring", default=None, help="trusted keyring JSON for signature verification")
+    promote_parser.add_argument("--crl", default=None, help="optional CRL JSON revoking key_ids or public_key_hexes")
     _add_anchor_args(promote_parser)
     _add_tenant_args(promote_parser)
 
@@ -1468,6 +1510,7 @@ def _build_parser() -> _FoundryArgumentParser:
     report_parser.add_argument("run_id", help="run identifier to report")
     report_parser.add_argument("--output-root", default=None, help="path to runs directory")
     report_parser.add_argument("--keyring", default=None, help="trusted keyring JSON for signature verification")
+    report_parser.add_argument("--crl", default=None, help="optional CRL JSON revoking key_ids or public_key_hexes")
     report_parser.add_argument("--format", choices=["json", "markdown", "html", "sarif"], default="json", help="output format")
     report_parser.add_argument(
         "--compliance-profile",
@@ -1499,6 +1542,7 @@ def _build_parser() -> _FoundryArgumentParser:
     proofpack_parser.add_argument("run_id", help="run identifier to package")
     proofpack_parser.add_argument("--output-root", default=None, help="path to runs directory")
     proofpack_parser.add_argument("--keyring", default=None, help="trusted keyring JSON for signature verification")
+    proofpack_parser.add_argument("--crl", default=None, help="optional CRL JSON revoking key_ids or public_key_hexes")
     proofpack_parser.add_argument("--consumers", default=None, help="comma-separated downstream consumers list")
     proofpack_parser.add_argument("--out", default=None, help="optional output path for proofpack JSON")
     _add_anchor_args(proofpack_parser)
@@ -1516,6 +1560,7 @@ def _build_parser() -> _FoundryArgumentParser:
         help="fail closed unless proofpack proves ALLOWED_REVIEW_REQUIRED promotion",
     )
     verify_pp_parser.add_argument("--keyring", default=None, help="optional trusted keyring JSON for offline Ed25519 verification")
+    verify_pp_parser.add_argument("--crl", default=None, help="optional CRL JSON revoking key_ids or public_key_hexes")
     verify_pp_parser.add_argument("--expected-head", default=None, help="optional expected 64-char ledger head SHA-256")
 
     pii_parser = ref_sub.add_parser("scan-pii", parents=[common], help="scan JSON/JSONL dataset for unredacted PII or secrets")
@@ -1532,7 +1577,9 @@ def _build_parser() -> _FoundryArgumentParser:
 
     drift_parser = ref_sub.add_parser("drift", parents=[common], help="evaluate prediction distribution and calibration drift")
     drift_parser.add_argument("--reference", required=True, help="reference predictions JSON/JSONL")
-    drift_parser.add_argument("--candidate", required=True, help="candidate predictions JSON/JSONL")
+    drift_group = drift_parser.add_mutually_exclusive_group(required=True)
+    drift_group.add_argument("--candidate", default=None, help="candidate predictions JSON/JSONL")
+    drift_group.add_argument("--window", dest="windows", action="append", metavar="NAME=PREDS.JSONL", help="multi-window prediction series entry (repeatable)")
     drift_parser.add_argument("--task-spec", default=None, help="optional task spec JSON providing label allowlist")
     drift_parser.add_argument("--labels", default=None, help="comma-separated allowlist labels when --task-spec is omitted")
     drift_parser.add_argument("--max-psi", type=float, default=0.25, help="maximum allowed PSI")
@@ -1561,6 +1608,8 @@ def _build_parser() -> _FoundryArgumentParser:
     art_add.add_argument("--name", default=None, help="logical artifact name")
     art_add.add_argument("--kind", default="model_artifact", help="artifact kind")
     art_add.add_argument("--run-id", default=None, help="optional run_id association")
+    art_add.add_argument("--spdx-license", default=None, help="optional SPDX license identifier to record")
+    art_add.add_argument("--license-file", default=None, help="optional LICENSE text path to SHA-256 hash into metadata")
 
     art_verify = art_sub.add_parser("verify", parents=[common], help="verify an artifact by SHA-256 or file path")
     art_verify.add_argument("target", help="64-char sha256 digest or artifact file path")
@@ -1665,6 +1714,7 @@ def _build_parser() -> _FoundryArgumentParser:
     ship_parser.add_argument("--output-root", default=None, help="path to Refinery runs root directory")
     ship_parser.add_argument("--key-file", default=None, help="optional Ed25519 private key PEM")
     ship_parser.add_argument("--keyring", default=None, help="optional trusted keyring JSON")
+    ship_parser.add_argument("--crl", default=None, help="optional CRL JSON revoking compromised key_ids or public_key_hexes")
     ship_parser.add_argument("--worm-dir", default=None, help="optional WORM anchor directory")
     ship_parser.add_argument("--anchor-out", default=None, help="optional anchor JSON output path")
     ship_parser.add_argument("--proofpack-out", default=None, help="optional Proofpack v2 JSON output path")

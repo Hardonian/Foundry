@@ -160,6 +160,60 @@ def _evaluate_task_thresholds(
             missing_evidence.append("task_latency_p95_ms")
             reasons.append(f"model latency_p95_ms ({lat_val}) missing or exceeds max ({lat_max})")
 
+    raw_cal = model.get("calibration")
+    cal_map: dict[str, Any] = raw_cal if isinstance(raw_cal, dict) else {}
+    if "ece_max" in thresholds:
+        ece_lim = _as_rate(thresholds["ece_max"])
+        ece_val = _as_rate(cal_map.get("ece"))
+        if ece_lim is None or ece_val is None or ece_val > ece_lim:
+            missing_evidence.append("task_calibration_ece")
+            reasons.append(f"model calibration.ece ({cal_map.get('ece')}) missing or exceeds max ({thresholds['ece_max']})")
+
+    if "brier_max" in thresholds:
+        brier_lim = _as_rate(thresholds["brier_max"])
+        brier_val = _as_rate(cal_map.get("brier_score"))
+        if brier_lim is None or brier_val is None or brier_val > brier_lim:
+            missing_evidence.append("task_calibration_brier")
+            reasons.append(
+                f"model calibration.brier_score ({cal_map.get('brier_score')}) missing or exceeds max ({thresholds['brier_max']})"
+            )
+
+    if "selective_accuracy_min" in thresholds:
+        sel_min = _as_rate(thresholds["selective_accuracy_min"])
+        sel_val = _as_rate(model.get("selective_accuracy"))
+        if sel_min is None or sel_val is None or sel_val < sel_min:
+            missing_evidence.append("task_selective_accuracy")
+            reasons.append(
+                f"model selective_accuracy ({model.get('selective_accuracy')}) missing or below minimum ({thresholds['selective_accuracy_min']})"
+            )
+
+    if "per_family_accuracy_min" in thresholds:
+        pfm_spec = thresholds["per_family_accuracy_min"]
+        raw_per_fam = model.get("per_family")
+        per_fam: dict[str, Any] = raw_per_fam if isinstance(raw_per_fam, dict) else {}
+        if _as_rate(pfm_spec) is not None:
+            min_acc = float(pfm_spec)
+            if not per_fam:
+                missing_evidence.append("task_per_family_accuracy")
+                reasons.append("model per_family slice metrics missing")
+            else:
+                for fam_name in sorted(per_fam):
+                    fam_obj = per_fam.get(fam_name)
+                    fam_acc = _as_rate(fam_obj.get("accuracy") if isinstance(fam_obj, dict) else None)
+                    if fam_acc is None or fam_acc < min_acc:
+                        missing_evidence.append("task_per_family_accuracy")
+                        reasons.append(f"family {fam_name} accuracy ({fam_acc}) below minimum ({min_acc})")
+                        break
+        elif isinstance(pfm_spec, dict):
+            for fam_name, fmin in pfm_spec.items():
+                fam_obj = per_fam.get(fam_name)
+                fam_acc = _as_rate(fam_obj.get("accuracy") if isinstance(fam_obj, dict) else None)
+                f_bound = _as_rate(fmin)
+                if f_bound is None or fam_acc is None or fam_acc < f_bound:
+                    missing_evidence.append("task_per_family_accuracy")
+                    reasons.append(f"family {fam_name} accuracy ({fam_acc}) missing or below minimum ({fmin})")
+                    break
+
     if thresholds.get("ood_challenge_predictions"):
         ood_req = thresholds["ood_challenge_predictions"]
         ood_block = task_block.get("ood_challenge")
@@ -190,6 +244,7 @@ def evaluate_promotion(
     *,
     output_root: str | Path | None = None,
     keyring: Any = None,
+    crl: Any = None,
     expected_head: str | None = None,
     expected_count: int | None = None,
     tenant_context: TenantContext | None = None,
@@ -383,19 +438,23 @@ def evaluate_promotion(
     else:
         policy: dict[str, Any] | None = None
         try:
-            policy = parse_keyring(keyring)
-        except (ValueError, TypeError) as exc:
+            effective_keyring = signing_mod.merge_crl(keyring, crl) if crl is not None else keyring
+            policy = parse_keyring(effective_keyring)
+        except (OSError, ValueError, TypeError) as exc:
             missing_evidence.append("trusted_promotion_keyring")
-            reasons.append(f"invalid trusted keyring: {exc}")
+            reasons.append(f"invalid trusted keyring or CRL: {exc}")
 
         if policy is not None:
             key_by_hex = {k["public_key_hex"]: k for k in policy["keys"]}
             required_sigs = policy["required_signatures"]
             required_roles = set(policy["required_roles"])
+            required_orgs = set(policy.get("required_orgs", []))
+            min_distinct_orgs = int(policy.get("min_distinct_orgs", 0))
             matched_entry = inspection.get("matched_entry")
 
             verified_entries_by_pub: dict[str, dict[str, Any]] = {}
             saw_revoked = False
+            saw_expired = False
 
             for entry in signature_entries:
                 record = entry.get("record", {})
@@ -422,6 +481,18 @@ def evaluate_promotion(
                     saw_revoked = True
                     reasons.append(f"signature key {pub[:12]} has been revoked")
                     continue
+                exp_ts = key_meta.get("expires_at")
+                if exp_ts is not None:
+                    sig_ts = record.get("created_at")
+                    try:
+                        if sig_ts is None or signing_mod.normalize_utc_timestamp(sig_ts) > signing_mod.normalize_utc_timestamp(exp_ts):
+                            saw_expired = True
+                            reasons.append(f"signature key {pub[:12]} expired at {exp_ts}")
+                            continue
+                    except ValueError:
+                        saw_expired = True
+                        reasons.append(f"signature key {pub[:12]} has invalid timestamp against expiry {exp_ts}")
+                        continue
                 if pub in verified_entries_by_pub:
                     continue
                 message = canonical({
@@ -440,10 +511,17 @@ def evaluate_promotion(
                 for pub in verified_pubs
                 if key_by_hex[pub].get("role")
             }
+            verified_orgs = {
+                key_by_hex[pub]["org"]
+                for pub in verified_pubs
+                if key_by_hex[pub].get("org")
+            }
             quorum_met = len(verified_pubs) >= required_sigs
             roles_missing = sorted(required_roles - verified_roles)
+            orgs_missing = sorted(required_orgs - verified_orgs)
+            org_quorum_met = len(verified_orgs) >= min_distinct_orgs
 
-            if verified_pubs and quorum_met and not roles_missing:
+            if verified_pubs and quorum_met and not roles_missing and not orgs_missing and org_quorum_met:
                 sig_details = []
                 for pub in verified_pubs:
                     ventry = verified_entries_by_pub[pub]
@@ -454,6 +532,7 @@ def evaluate_promotion(
                         "signed_head": vrec["signed_head"],
                         "public_key_hex": vrec["public_key_hex"],
                         "role": kmeta.get("role"),
+                        "org": kmeta.get("org"),
                         "key_id": kmeta.get("key_id"),
                     })
                 evidence_summary["promotion_signature"] = sig_details[0]
@@ -463,11 +542,16 @@ def evaluate_promotion(
                     "required": required_sigs,
                     "roles_verified": sorted(verified_roles),
                     "roles_required": sorted(required_roles),
+                    "orgs_verified": sorted(verified_orgs),
+                    "orgs_required": sorted(required_orgs),
+                    "min_distinct_orgs": min_distinct_orgs,
                 }
             else:
                 missing_evidence.append("verified_promotion_signature")
                 if saw_revoked and not verified_pubs:
                     missing_evidence.append("revoked_signing_key")
+                if saw_expired and not verified_pubs:
+                    missing_evidence.append("expired_signing_key")
                 if not quorum_met:
                     if len(verified_pubs) > 0:
                         missing_evidence.append("signature_quorum")
@@ -481,6 +565,14 @@ def evaluate_promotion(
                 if roles_missing:
                     missing_evidence.append("required_signer_roles")
                     reasons.append(f"promotion missing required signer roles: {', '.join(roles_missing)}")
+                if orgs_missing:
+                    missing_evidence.append("required_signer_orgs")
+                    reasons.append(f"promotion missing required signer orgs: {', '.join(orgs_missing)}")
+                if not org_quorum_met:
+                    missing_evidence.append("distinct_org_quorum")
+                    reasons.append(
+                        f"promotion requires signatures from {min_distinct_orgs} distinct org(s), found {len(verified_orgs)}"
+                    )
 
     promoted = not missing_evidence
     return _promotion_response(

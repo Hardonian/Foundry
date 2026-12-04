@@ -55,6 +55,10 @@ ALLOWED_THRESHOLD_FIELDS = frozenset({
     "per_class_recall_min",
     "invalid_output_rate_max",
     "latency_p95_ms_max",
+    "ece_max",
+    "brier_max",
+    "selective_accuracy_min",
+    "per_family_accuracy_min",
     "ood_challenge_predictions",
 })
 
@@ -100,11 +104,25 @@ def _validate_thresholds(thresholds: Any, labels: list[str] | Any) -> list[str]:
     if not _is_finite_number(m) or not (0.8 <= float(m) <= 1.0):
         errors.append("macro_f1_min must be a number in [0.8, 1.0]")
 
-    for rate_key in ("critical_fn_rate_max", "invalid_output_rate_max"):
+    for rate_key in ("critical_fn_rate_max", "invalid_output_rate_max", "ece_max", "brier_max", "selective_accuracy_min"):
         if rate_key in thresholds:
             val = thresholds[rate_key]
             if not _is_finite_number(val) or not (0.0 <= float(val) <= 1.0):
                 errors.append(f"thresholds.{rate_key} must be a number in [0.0, 1.0]")
+
+    if "per_family_accuracy_min" in thresholds:
+        pfm = thresholds["per_family_accuracy_min"]
+        if _is_finite_number(pfm):
+            if not (0.0 <= float(pfm) <= 1.0):
+                errors.append("thresholds.per_family_accuracy_min must be in [0.0, 1.0]")
+        elif isinstance(pfm, dict) and pfm:
+            for fk, fv in pfm.items():
+                if not isinstance(fk, str) or not fk.strip() or fk != fk.strip():
+                    errors.append(f"thresholds.per_family_accuracy_min contains invalid family {fk!r}")
+                if not _is_finite_number(fv) or not (0.0 <= float(fv) <= 1.0):
+                    errors.append(f"thresholds.per_family_accuracy_min[{fk!r}] must be a number in [0.0, 1.0]")
+        else:
+            errors.append("thresholds.per_family_accuracy_min must be a number in [0.0, 1.0] or a non-empty family map")
 
     if "latency_p95_ms_max" in thresholds:
         lat = thresholds["latency_p95_ms_max"]
@@ -1090,5 +1108,117 @@ def scan_dataset_pii(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "violation_count": len(findings),
         "findings": findings,
         "dataset_sha256": digest(record_list),
+    }
+
+
+def evaluate_abstention_policy(
+    test_rows: Sequence[dict[str, Any]],
+    predictions: Sequence[dict[str, Any]],
+    *,
+    escalation_labels: Sequence[str] = ("ESCALATE_REVIEW", "REOPENED_FOR_INVESTIGATION", "UNDETERMINED"),
+) -> dict[str, Any]:
+    """Evaluate selective classification coverage, escalation accuracy, and Area Under Risk-Coverage Curve (AURC)."""
+    if not isinstance(test_rows, (list, tuple)) or not test_rows:
+        raise ValueError("test_rows must be a non-empty sequence")
+    if isinstance(predictions, (str, bytes, dict)) or not isinstance(predictions, Sequence):
+        raise TypeError("predictions must be a sequence of prediction objects")
+    if isinstance(escalation_labels, (str, bytes)) or not isinstance(escalation_labels, Sequence) or not escalation_labels:
+        raise ValueError("escalation_labels must be a non-empty sequence of strings")
+
+    esc_set = {str(lbl).strip() for lbl in escalation_labels if isinstance(lbl, str) and str(lbl).strip()}
+    if not esc_set:
+        raise ValueError("escalation_labels must contain clean label strings")
+
+    preds_by_id: dict[str, dict[str, Any]] = {}
+    for idx, pred in enumerate(predictions):
+        if not isinstance(pred, dict) or not isinstance(pred.get("id"), str) or not isinstance(pred.get("label"), str):
+            raise ValueError(f"prediction[{idx}] must include string id and label")
+        pid = pred["id"]
+        if pid in preds_by_id:
+            raise ValueError(f"duplicate prediction id: {pid}")
+        preds_by_id[pid] = pred
+
+    gold_ids = {str(row["id"]) for row in test_rows}
+    missing = sorted(gold_ids - set(preds_by_id))
+    extra = sorted(set(preds_by_id) - gold_ids)
+    if missing or extra:
+        raise ValueError(f"prediction IDs must match test_rows (missing={len(missing)}, extra={len(extra)})")
+
+    n = len(test_rows)
+    abstentions = 0
+    non_abs_total = 0
+    non_abs_correct = 0
+    esc_support = 0
+    esc_tp = 0
+    esc_fp = 0
+    esc_fn = 0
+    confs: list[tuple[float, str, bool]] = []
+    all_have_conf = True
+
+    for row in test_rows:
+        rid = str(row["id"])
+        gold = str(row["gold_label"])
+        pred = preds_by_id[rid]
+        plabel = str(pred["label"])
+        is_abstained = bool(pred.get("abstained") is True or plabel == "UNDETERMINED")
+        is_correct = plabel == gold
+
+        if is_abstained:
+            abstentions += 1
+        else:
+            non_abs_total += 1
+            if is_correct:
+                non_abs_correct += 1
+
+        gold_esc = gold in esc_set
+        pred_esc = plabel in esc_set
+        if gold_esc:
+            esc_support += 1
+        if pred_esc and gold_esc:
+            esc_tp += 1
+        elif pred_esc and not gold_esc:
+            esc_fp += 1
+        elif gold_esc and not pred_esc:
+            esc_fn += 1
+
+        cval = pred.get("confidence")
+        if isinstance(cval, (int, float)) and not isinstance(cval, bool) and math.isfinite(float(cval)) and 0.0 <= float(cval) <= 1.0:
+            confs.append((float(cval), rid, is_correct))
+        else:
+            all_have_conf = False
+
+    abstention_rate = abstentions / n
+    coverage = 1.0 - abstention_rate
+    selective_accuracy = (non_abs_correct / non_abs_total) if non_abs_total > 0 else None
+    esc_prec = (esc_tp / (esc_tp + esc_fp)) if (esc_tp + esc_fp) > 0 else None
+    esc_rec = (esc_tp / esc_support) if esc_support > 0 else None
+
+    aurc: float | None = None
+    if all_have_conf and len(confs) == n:
+        ordered = sorted(confs, key=lambda item: (-item[0], item[1]))
+        errors_so_far = 0
+        risk_sum = 0.0
+        for k, (_c, _rid, ok) in enumerate(ordered, start=1):
+            if not ok:
+                errors_so_far += 1
+            risk_sum += errors_so_far / k
+        aurc = risk_sum / n
+
+    return {
+        "schema_version": "1.1",
+        "item_count": n,
+        "abstention_count": abstentions,
+        "abstention_rate": round(abstention_rate, 6),
+        "coverage": round(coverage, 6),
+        "selective_accuracy": round(selective_accuracy, 6) if selective_accuracy is not None else None,
+        "escalation_labels": sorted(esc_set),
+        "escalation_support": esc_support,
+        "escalation_tp": esc_tp,
+        "escalation_fp": esc_fp,
+        "escalation_fn": esc_fn,
+        "escalation_precision": round(esc_prec, 6) if esc_prec is not None else None,
+        "escalation_recall": round(esc_rec, 6) if esc_rec is not None else None,
+        "aurc": round(aurc, 6) if aurc is not None else None,
+        "review_required": True,
     }
 

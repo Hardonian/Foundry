@@ -44,6 +44,7 @@ class PreflightResult(TypedDict):
     status: PreflightStatus
     checks: list[PreflightCheck]
     errors: list[str]
+    environment_attestation: NotRequired[dict[str, Any]]
 
 
 class PerClassMetrics(TypedDict):
@@ -211,6 +212,8 @@ class ArtifactEntry(TypedDict):
     created_at: str
     blob_relpath: str
     blob_path: str
+    spdx_license: NotRequired[str]
+    license_sha256: NotRequired[str]
 
 
 class ArtifactVerifyResult(TypedDict):

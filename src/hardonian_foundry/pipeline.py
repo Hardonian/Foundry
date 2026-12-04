@@ -149,6 +149,7 @@ def ship_pipeline(
     key_file: str | Path | None = None,
     signer: signing.SignerProvider | None = None,
     keyring_path: str | Path | None = None,
+    crl_path: str | Path | None = None,
     worm_dir: str | Path | None = None,
     anchor_out: str | Path | None = None,
     proofpack_out: str | Path | None = None,
@@ -163,6 +164,8 @@ def ship_pipeline(
         manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
 
     keyring: Any = load_keyring(keyring_path) if keyring_path is not None else None
+    if crl_path is not None and keyring is not None:
+        keyring = signing.merge_crl(keyring, crl_path)
     stages: dict[str, Any] = {}
 
     if task_spec_path is not None:

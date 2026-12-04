@@ -18,10 +18,12 @@ import re
 import stat
 import sys
 from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_COMPACT_UTC_RE = re.compile(r"^\d{8}T\d{6}Z$")
 
 try:
     from cryptography.exceptions import InvalidSignature
@@ -41,6 +43,9 @@ _KEYRING_TOP_FIELDS = frozenset({
     "trusted_keys",
     "required_signatures",
     "required_roles",
+    "required_orgs",
+    "min_distinct_orgs",
+    "revoked_key_ids",
     "description",
     "notes",
 })
@@ -48,6 +53,8 @@ _KEYRING_ENTRY_FIELDS = frozenset({
     "public_key_hex",
     "key_id",
     "role",
+    "org",
+    "expires_at",
     "revoked_at",
     "label",
 })
@@ -403,16 +410,38 @@ def _clean_optional_str(value: Any, *, field: str, limit: int = 128) -> str | No
     return value
 
 
+def normalize_utc_timestamp(ts: Any) -> str:
+    """Validate and normalize a UTC timestamp (YYYYMMDDTHHMMSSZ or ISO-8601) to compact 16-char UTC."""
+    if not isinstance(ts, str) or not ts.strip():
+        raise ValueError("timestamp must be a non-empty UTC string")
+    raw = ts.strip()
+    if _COMPACT_UTC_RE.fullmatch(raw):
+        dt = datetime.strptime(raw, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+        return dt.strftime("%Y%m%dT%H%M%SZ")
+    iso_candidate = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+    try:
+        dt = datetime.fromisoformat(iso_candidate)
+    except ValueError as exc:
+        raise ValueError(f"invalid UTC timestamp: {ts!r}") from exc
+    if dt.tzinfo is None:
+        raise ValueError(f"timestamp must include UTC timezone offset or 'Z': {ts!r}")
+    return dt.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+
+
 def parse_keyring(data: Any) -> dict[str, Any]:
     """Parse and validate a keyring policy dict or key list.
 
-    Supports optional key_id, role, revoked_at on key entries, plus policy fields
-    required_signatures (default 1) and required_roles (default []).
+    Supports optional key_id, role, org, expires_at, revoked_at on key entries, plus policy
+    fields required_signatures (default 1), required_roles (default []), required_orgs (default []),
+    min_distinct_orgs (default 0), and revoked_key_ids (default []).
     """
     if isinstance(data, list):
         raw_keys = data
         required_signatures: Any = 1
         required_roles_raw: Any = []
+        required_orgs_raw: Any = []
+        min_distinct_orgs: Any = 0
+        revoked_key_ids_raw: Any = []
     elif isinstance(data, dict):
         unknown = sorted(set(data) - _KEYRING_TOP_FIELDS)
         if unknown:
@@ -422,6 +451,14 @@ def parse_keyring(data: Any) -> dict[str, Any]:
         raw_keys = data["trusted_keys"]
         required_signatures = data.get("required_signatures", 1)
         required_roles_raw = data.get("required_roles", [])
+        required_orgs_raw = data.get("required_orgs", [])
+        if "min_distinct_orgs" in data:
+            min_distinct_orgs = data["min_distinct_orgs"]
+            if type(min_distinct_orgs) is not int or min_distinct_orgs < 1:
+                raise ValueError("min_distinct_orgs must be an integer >= 1")
+        else:
+            min_distinct_orgs = 0
+        revoked_key_ids_raw = data.get("revoked_key_ids", [])
     else:
         raise TypeError("keyring must be a trusted_keys list or keyring policy object")
 
@@ -438,6 +475,27 @@ def parse_keyring(data: Any) -> dict[str, Any]:
         if clean_role not in required_roles:
             required_roles.append(clean_role)
 
+    if isinstance(required_orgs_raw, (str, bytes)) or not isinstance(required_orgs_raw, (list, tuple)):
+        raise TypeError("required_orgs must be a list of org strings")
+    required_orgs: list[str] = []
+    for org_val in required_orgs_raw:
+        clean_org = _clean_optional_str(org_val, field="required_orgs[]", limit=64)
+        if clean_org is None:
+            raise ValueError("required_orgs must not contain null entries")
+        if clean_org not in required_orgs:
+            required_orgs.append(clean_org)
+
+    if isinstance(revoked_key_ids_raw, (str, bytes)) or not isinstance(revoked_key_ids_raw, (list, tuple)):
+        raise TypeError("revoked_key_ids must be a list of key_id or public_key_hex strings")
+    revoked_key_ids: list[str] = []
+    for rkid in revoked_key_ids_raw:
+        clean_rk = _clean_optional_str(rkid, field="revoked_key_ids[]", limit=128)
+        if clean_rk is None:
+            raise ValueError("revoked_key_ids must not contain null entries")
+        if clean_rk not in revoked_key_ids:
+            revoked_key_ids.append(clean_rk)
+    revoked_id_set = set(revoked_key_ids)
+
     keys: list[dict[str, Any]] = []
     active_keys: list[str] = []
     revoked_keys: list[str] = []
@@ -448,6 +506,8 @@ def parse_keyring(data: Any) -> dict[str, Any]:
             raw_pub: Any = entry
             key_id: str | None = None
             role: str | None = None
+            org: str | None = None
+            expires_at: str | None = None
             revoked_at: str | None = None
             label: str | None = None
         elif isinstance(entry, dict):
@@ -457,6 +517,9 @@ def parse_keyring(data: Any) -> dict[str, Any]:
             raw_pub = entry.get("public_key_hex")
             key_id = _clean_optional_str(entry.get("key_id"), field="key_id", limit=128)
             role = _clean_optional_str(entry.get("role"), field="role", limit=64)
+            org = _clean_optional_str(entry.get("org"), field="org", limit=64)
+            raw_exp = entry.get("expires_at")
+            expires_at = normalize_utc_timestamp(raw_exp) if raw_exp is not None else None
             revoked_at = _clean_optional_str(entry.get("revoked_at"), field="revoked_at", limit=64)
             label = _clean_optional_str(entry.get("label"), field="label", limit=128)
         else:
@@ -468,11 +531,16 @@ def parse_keyring(data: Any) -> dict[str, Any]:
         if pub in keys_by_hex:
             raise ValueError(f"duplicate public_key_hex in keyring: {pub}")
 
-        revoked = revoked_at is not None
+        crl_revoked = (pub in revoked_id_set) or (key_id is not None and key_id in revoked_id_set)
+        revoked = (revoked_at is not None) or crl_revoked
+        if crl_revoked and revoked_at is None:
+            revoked_at = "crl-revoked"
         parsed_entry: dict[str, Any] = {
             "public_key_hex": pub,
             "key_id": key_id,
             "role": role,
+            "org": org,
+            "expires_at": expires_at,
             "revoked_at": revoked_at,
             "revoked": revoked,
         }
@@ -491,8 +559,69 @@ def parse_keyring(data: Any) -> dict[str, Any]:
         "revoked_keys": revoked_keys,
         "required_signatures": required_signatures,
         "required_roles": required_roles,
+        "required_orgs": required_orgs,
+        "min_distinct_orgs": min_distinct_orgs,
+        "revoked_key_ids": revoked_key_ids,
         "keys_by_hex": keys_by_hex,
     }
+
+
+def merge_crl(keyring_data: Any, crl_data: Any) -> dict[str, Any]:
+    """Merge an external CRL (list or dict of key_ids / public_key_hexes or path) into a keyring policy."""
+    if isinstance(keyring_data, (str, Path)):
+        base_raw: Any = json.loads(Path(keyring_data).read_text(encoding="utf-8"))
+    else:
+        base_raw = keyring_data
+
+    if isinstance(base_raw, list):
+        kr_obj: dict[str, Any] = {"trusted_keys": list(base_raw)}
+    elif isinstance(base_raw, dict):
+        kr_obj = {k: v for k, v in base_raw.items()}
+        if "trusted_keys" not in kr_obj or not isinstance(kr_obj["trusted_keys"], list):
+            raise TypeError("keyring must contain a trusted_keys list")
+    else:
+        raise TypeError("keyring must be a list of keys or a policy object")
+
+    if isinstance(crl_data, (str, Path)):
+        crl_raw: Any = json.loads(Path(crl_data).read_text(encoding="utf-8"))
+    else:
+        crl_raw = crl_data
+
+    crl_entries: list[str] = []
+    if isinstance(crl_raw, list):
+        raw_items = crl_raw
+    elif isinstance(crl_raw, dict):
+        if isinstance(crl_raw.get("revoked_key_ids"), list):
+            raw_items = crl_raw["revoked_key_ids"]
+        elif isinstance(crl_raw.get("revoked"), list):
+            raw_items = crl_raw["revoked"]
+        elif isinstance(crl_raw.get("revoked_keys"), list):
+            raw_items = crl_raw["revoked_keys"]
+        else:
+            raise ValueError("CRL object must contain 'revoked_key_ids', 'revoked', or 'revoked_keys' list")
+    else:
+        raise TypeError("CRL must be a list of key IDs or a JSON object")
+
+    for item in raw_items:
+        if isinstance(item, dict):
+            ident = item.get("key_id") or item.get("public_key_hex")
+        else:
+            ident = item
+        clean = _clean_optional_str(ident, field="crl_entry", limit=128)
+        if clean is None:
+            raise ValueError("CRL entries must be non-empty key_id or public_key_hex strings")
+        if clean not in crl_entries:
+            crl_entries.append(clean)
+
+    existing_rk = kr_obj.get("revoked_key_ids", [])
+    if not isinstance(existing_rk, list):
+        raise TypeError("keyring revoked_key_ids must be a list")
+    merged_rk = list(existing_rk)
+    for ident in crl_entries:
+        if ident not in merged_rk:
+            merged_rk.append(ident)
+    kr_obj["revoked_key_ids"] = merged_rk
+    return parse_keyring(kr_obj)
 
 
 def load_keyring_policy(path: str | os.PathLike[str]) -> dict[str, Any]:
@@ -504,13 +633,21 @@ def load_keyring_policy(path: str | os.PathLike[str]) -> dict[str, Any]:
     return parse_keyring(data)
 
 
-def check_keyring_quorum(policy: dict[str, Any], verified_public_keys: Iterable[str]) -> dict[str, Any]:
-    """Check whether distinct verified active signers satisfy M-of-N and role quorum."""
+def check_keyring_quorum(
+    policy: dict[str, Any],
+    verified_public_keys: Iterable[str],
+    *,
+    signed_at: str | None = None,
+) -> dict[str, Any]:
+    """Check whether distinct verified active non-expired signers satisfy M-of-N, role, and org quorums."""
     keys_by_hex: dict[str, dict[str, Any]] = policy["keys_by_hex"]
     active_set = set(policy["active_keys"])
     valid_signers: list[str] = []
     revoked_signers: list[str] = []
+    expired_signers: list[str] = []
     roles_satisfied: set[str] = set()
+    orgs_satisfied: set[str] = set()
+    norm_signed_at = normalize_utc_timestamp(signed_at) if signed_at is not None else None
 
     for pub in verified_public_keys:
         entry = keys_by_hex.get(pub)
@@ -520,23 +657,44 @@ def check_keyring_quorum(policy: dict[str, Any], verified_public_keys: Iterable[
             if pub not in revoked_signers:
                 revoked_signers.append(pub)
             continue
+        exp = entry.get("expires_at")
+        if exp is not None:
+            if norm_signed_at is None or norm_signed_at > normalize_utc_timestamp(exp):
+                if pub not in expired_signers:
+                    expired_signers.append(pub)
+                continue
         if pub not in valid_signers:
             valid_signers.append(pub)
             if entry.get("role"):
                 roles_satisfied.add(entry["role"])
+            if entry.get("org"):
+                orgs_satisfied.add(entry["org"])
 
     required_signatures = int(policy["required_signatures"])
     required_roles = list(policy["required_roles"])
+    required_orgs = list(policy.get("required_orgs", []))
+    min_distinct_orgs = int(policy.get("min_distinct_orgs", 0))
     missing_roles = [role for role in required_roles if role not in roles_satisfied]
-    satisfied = len(valid_signers) >= required_signatures and not missing_roles
+    missing_orgs = [org for org in required_orgs if org not in orgs_satisfied]
+    orgs_quorum_met = len(orgs_satisfied) >= min_distinct_orgs
+    satisfied = (
+        len(valid_signers) >= required_signatures
+        and not missing_roles
+        and not missing_orgs
+        and orgs_quorum_met
+    )
     return {
         "satisfied": satisfied,
         "valid_signers": valid_signers,
         "revoked_signers": revoked_signers,
+        "expired_signers": expired_signers,
         "valid_count": len(valid_signers),
         "required_signatures": required_signatures,
         "roles_satisfied": sorted(roles_satisfied),
         "missing_roles": missing_roles,
+        "orgs_satisfied": sorted(orgs_satisfied),
+        "missing_orgs": missing_orgs,
+        "min_distinct_orgs": min_distinct_orgs,
     }
 
 

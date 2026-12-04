@@ -34,6 +34,10 @@ based on Keep a Changelog; this project uses Semantic Versioning.
   - Added zero-dependency `.safetensors` and `.gguf` v2/v3 header parsers + fail-closed pickle RCE blocker (`inspect_weights`, `inspect_safetensors`, `inspect_gguf`), OSI-permissive vs. open-washed license classifier (`classify_weight_license`), curated open-weight catalog + RAM fit (`list_sovereign_catalog`, `estimate_sovereign_footprint`), and SVG Sovereign Model Passport renderer (`render_passport_svg`).
   - Added head-to-head local contender benchmarking (`run_arena`, `render_arena_card`) with symmetric batch Elo updates, critical-FN disqualification shields, and safety-constrained Pareto frontier ranking.
   - Added Unsloth PEFT/LoRA adapter & SLSA materials extractor (`inspect_unsloth_artifact`), uncensored/abliterated false-refusal vs. capability-retention gate (`evaluate_refusal_retention`), `llama.cpp` GGUF quant-ladder evaluator (`evaluate_quant_ladder`), hash-pinned Ollama `Modelfile` / loopback `llama-server` exporter (`export_llama_modelfile`), and Hugging Face Hub `model-index` Model Card generator (`export_hf_model_card`), wired via `hfoundry interop`.
+- **Horizons 2.2, 3 & 4 Completion (`refinery_preflight.py`, `artifact.py`, `task_eval.py`, `drift.py`, `signing.py`, `refinery_gates.py`, `proofpack.py`, `verifier.py`):**
+  - Added hermetic `capture_environment_attestation` (lockfile SHA-256 digests + determinism env flags + offline enforcement) and SPDX/LICENSE SHA-256 metadata (`--spdx-license`, `--license-file`) on `artifact add`.
+  - Added calibration/slice/selective gates (`ece_max`, `brier_max`, `selective_accuracy_min`, `per_family_accuracy_min`), `evaluate_abstention_policy` (escalation precision/recall + AURC), and multi-window `evaluate_drift_series` (`foundry refinery drift --window ...`).
+  - Added federated cross-organization keyrings (`org`, `required_orgs`, `min_distinct_orgs`, key `expires_at`), external CRLs (`merge_crl`, `revoked_key_ids`, `--crl`), Draft 2020-12 `"crl"` schema, and packaged `foundry-verify` verifier (`verifier.py` + `scripts/foundry_verify.py`).
 
 ## [1.0.0] - 2026-11-14
 

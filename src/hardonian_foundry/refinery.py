@@ -20,7 +20,7 @@ from .compliance import (
     evaluate_policy_bundle,
     render_audit_html,
 )
-from .drift import evaluate_prediction_drift
+from .drift import evaluate_drift_series, evaluate_prediction_drift
 from .evidence import _append_with_builder as evidence_append_with_builder
 from .evidence import append as evidence_append
 from .evidence import verify_entries as evidence_verify_entries
@@ -61,7 +61,7 @@ from .refinery_attestation import (
     sign_run,
 )
 from .refinery_gates import evaluate_promotion
-from .refinery_preflight import run_preflight
+from .refinery_preflight import capture_environment_attestation, run_preflight
 from .refinery_runs import (
     create_run,
     create_task_run,
@@ -99,10 +99,12 @@ from .signing import (
     CallbackSignerProvider,
     LocalPemSignerProvider,
     SignerProvider,
+    merge_crl,
 )
 from .task_eval import (
     cohens_kappa,
     compare_task_predictions,
+    evaluate_abstention_policy,
     evaluate_trajectories,
     fleiss_kappa,
     scan_dataset_pii,
@@ -129,6 +131,7 @@ __all__ = [
     "audit_report_to_sarif",
     "build_proofpack",
     "canonical",
+    "capture_environment_attestation",
     "classify_weight_license",
     "cohens_kappa",
     "compare_task_predictions",
@@ -140,8 +143,10 @@ __all__ = [
     "diff_runs",
     "digest",
     "estimate_sovereign_footprint",
+    "evaluate_abstention_policy",
     "evaluate_compliance_profile",
     "evaluate_dataset",
+    "evaluate_drift_series",
     "evaluate_license",
     "evaluate_policy_bundle",
     "evaluate_prediction_drift",
@@ -172,6 +177,7 @@ __all__ = [
     "load_keyring",
     "load_keyring_policy",
     "lockfile_result_to_sarif",
+    "merge_crl",
     "parse_keyring",
     "pii_scan_to_sarif",
     "quick_gate",

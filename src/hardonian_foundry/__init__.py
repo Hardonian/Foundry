@@ -17,7 +17,7 @@ from .compliance import (
     evaluate_policy_bundle,
     render_audit_html,
 )
-from .drift import evaluate_prediction_drift
+from .drift import evaluate_drift_series, evaluate_prediction_drift
 from .evidence import JsonlEvidenceStore, SQLiteEvidenceStore
 from .importers import (
     IMPORT_FORMATS,
@@ -79,6 +79,7 @@ from .refinery import (
     validate_dataset,
     verify_bundle,
 )
+from .refinery_preflight import capture_environment_attestation
 from .registry import (
     get_model,
     list_models,
@@ -97,11 +98,13 @@ from .signing import (
     CallbackSignerProvider,
     LocalPemSignerProvider,
     SignerProvider,
+    merge_crl,
 )
 from .task_eval import (
     bootstrap_ci,
     cohens_kappa,
     compare_task_predictions,
+    evaluate_abstention_policy,
     evaluate_trajectories,
     fleiss_kappa,
     load_jsonl,
@@ -153,6 +156,7 @@ __all__ = [
     "bootstrap_ci",
     "build_proofpack",
     "canonical",
+    "capture_environment_attestation",
     "classify_weight_license",
     "cohens_kappa",
     "compare_task_predictions",
@@ -165,11 +169,13 @@ __all__ = [
     "digest",
     "estimate_sovereign_footprint",
     "evaluate_compliance_profile",
+    "evaluate_drift_series",
     "evaluate_policy_bundle",
     "evaluate_prediction_drift",
     "evaluate_promotion",
     "evaluate_quant_ladder",
     "evaluate_refusal_retention",
+    "evaluate_abstention_policy",
     "evaluate_trajectories",
     "export_bundle",
     "export_hf_model_card",
@@ -205,6 +211,7 @@ __all__ = [
     "load_predictor_dataset",
     "lockfile_result_to_sarif",
     "mcnemar_test",
+    "merge_crl",
     "pii_scan_to_sarif",
     "predict_batch",
     "quick_gate",

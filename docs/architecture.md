@@ -155,7 +155,7 @@ sequenceDiagram
 - **Fail-Closed Backend:** Uses `cryptography` (`signing` extra). When absent, `backend_available()` returns `False`, `sign` raises `SigningUnavailable` / errors out, and `promote` blocks with `cryptographic_promotion_signature`.
 - **Key Security:** `generate_keypair` refuses to overwrite existing keys; private keys enforce owner-only `0600` (`stat.S_IMODE(...) & 0o077 == 0`) on POSIX (`os.name == "posix"`) and Win32 `GetNamedSecurityInfoW` DACL verification on Windows (`os.name == "nt"`), rejecting NULL DACLs or broad SIDs. On Windows, `generate_keypair` applies a protected owner-only DACL (owner + `SYSTEM` + `Administrators` via `SetNamedSecurityInfoW`) so keys generated under directories with inherited broad ACEs remain valid.
 - **Signature Binding (`v2`):** Signs `canonical({"version": 2, "run_id", "run_digest", "ledger_head"})`. Signatures written before `attach-license` cannot authorize promotion; legacy `v1` signatures are blocked.
-- **Keyring Policy (`parse_keyring`, `load_keyring_policy`, `check_keyring_quorum`):** Backward-compatible with hex strings and `{label, public_key_hex}` entries while enforcing an explicit entry field allowlist (`{"public_key_hex", "key_id", "role", "revoked_at", "label"}`) so typos like `"revoked": true` fail closed, alongside `required_signatures` (default `1`) and `required_roles`.
+- **Keyring Policy (`parse_keyring`, `load_keyring_policy`, `check_keyring_quorum`, `merge_crl`):** Backward-compatible with hex strings and `{label, public_key_hex}` entries while enforcing an explicit entry field allowlist (`{"public_key_hex", "key_id", "role", "org", "expires_at", "revoked_at", "label"}`) so typos like `"revoked": true` fail closed, alongside `required_signatures` (default `1`), `required_roles`, `required_orgs`, `min_distinct_orgs`, and `revoked_key_ids`/external CRL merging.
 
 ### 5.3 `training_utils.py`
 
@@ -170,4 +170,4 @@ sequenceDiagram
 
 - **Settler & SAT-Frontier:** External repositories remain uncoupled; preserving Settler's deterministic minor-unit reconciliation, tenant authorization, proofpacks, and mandatory manual review is required before any integration.
 - **Inference Serving:** Foundry provides an evaluation and promotion gate, not a production serving gateway (`model-tools` remains separate).
-- **Long-Term Evolution:** Planned Horizons 2–4 (KMS/HSM/Sigstore `SignerProvider`, RFC 3161/WORM `AnchorSink`, multi-turn agentic trajectory gates, calibration/drift monitors, and federated cross-org proofpack contracts) are tracked in [docs/roadmap.md](roadmap.md).
+- **Long-Term Evolution:** Completed Horizons 1–4 (Custody SPI, WORM/TSA/ObjectLock `AnchorSink`, SLSA + SPDX + env attestations, agentic trajectory + calibration/slice + AURC gates, multi-window drift series, consent receipts, federated cross-org keyrings/CRLs, and packaged `foundry-verify` + `Proofpack v2`) are documented in [docs/roadmap.md](roadmap.md).

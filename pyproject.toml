@@ -72,6 +72,7 @@ all = ["hardonian-foundry[signing,dev,train]"]
 [project.scripts]
 foundry = "hardonian_foundry.cli:main"
 hfoundry = "hardonian_foundry.cli:main"
+foundry-verify = "hardonian_foundry.verifier:main"
 
 [project.entry-points.pytest11]
 hardonian_foundry = "hardonian_foundry.pytest_plugin"
@@ -93,7 +94,7 @@ select = ["E4", "E7", "E9", "F", "I", "B", "BLE", "W"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-addopts = "-ra"
+addopts = "-ra -p no:hardonian_foundry"
 
 [tool.mypy]
 python_version = "3.11"

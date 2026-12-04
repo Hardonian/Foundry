@@ -150,3 +150,71 @@ def evaluate_prediction_drift(
         "alerts": alerts,
     }
     return {**core, "drift_sha256": digest(core)}
+
+
+def evaluate_drift_series(
+    reference_predictions: Sequence[dict[str, Any]],
+    windows: Sequence[tuple[str, Sequence[dict[str, Any]]]],
+    *,
+    labels: Sequence[str],
+    max_psi: float = 0.25,
+    max_tvd: float = 0.20,
+    max_abstention_delta: float = 0.10,
+    max_latency_p95_ratio: float = 1.5,
+    max_confidence_drop: float = 0.15,
+) -> dict[str, Any]:
+    """Evaluate shadow prediction drift across multiple ordered time windows and track PSI trend."""
+    if isinstance(windows, (str, bytes, dict)) or not isinstance(windows, Sequence) or not windows:
+        raise ValueError("windows must be a non-empty sequence of (window_name, predictions) tuples")
+
+    seen_names: set[str] = set()
+    window_reports: list[dict[str, Any]] = []
+    drifted_windows: list[str] = []
+    psis: list[float] = []
+    tvds: list[float] = []
+
+    for idx, item in enumerate(windows):
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            raise ValueError(f"windows[{idx}] must be a (window_name, predictions) tuple")
+        raw_name, preds = item
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise ValueError(f"windows[{idx}] name must be a non-empty string")
+        wname = raw_name.strip()
+        if wname in seen_names:
+            raise ValueError(f"duplicate window name: {wname!r}")
+        seen_names.add(wname)
+
+        rep = evaluate_prediction_drift(
+            reference_predictions,
+            preds,
+            labels=labels,
+            max_psi=max_psi,
+            max_tvd=max_tvd,
+            max_abstention_delta=max_abstention_delta,
+            max_latency_p95_ratio=max_latency_p95_ratio,
+            max_confidence_drop=max_confidence_drop,
+        )
+        window_reports.append({"window": wname, **rep})
+        psis.append(float(rep["psi"]))
+        tvds.append(float(rep["tvd"]))
+        if rep["drifted"]:
+            drifted_windows.append(wname)
+
+    if len(psis) >= 2:
+        delta = psis[-1] - psis[0]
+        psi_trend = "INCREASING" if delta > 1e-6 else ("DECREASING" if delta < -1e-6 else "FLAT")
+    else:
+        psi_trend = "FLAT"
+
+    core: dict[str, Any] = {
+        "status": "DRIFT_ALERT" if drifted_windows else "STABLE",
+        "drifted": bool(drifted_windows),
+        "review_required": True,
+        "window_count": len(window_reports),
+        "drifted_windows": drifted_windows,
+        "max_observed_psi": max(psis),
+        "max_observed_tvd": max(tvds),
+        "psi_trend": psi_trend,
+        "windows": window_reports,
+    }
+    return {**core, "series_sha256": digest(core)}

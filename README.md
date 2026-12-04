@@ -33,6 +33,8 @@ Every command below is cross-platform (`ubuntu-latest`, `windows-latest`, `macos
 | `foundry lock` / `verify-lock` | Cryptographic `foundry.lock.json` pinning prompts, MCP tool schemas, and task specs (JSON or SARIF 2.1.0) |
 | `foundry weights {inspect,catalog}` | Pure-stdlib `.safetensors` / `.gguf` header inspector, pickle RCE blocker, and OSI-permissive RAM fit catalog |
 | `foundry arena` / `passport` | Head-to-head local contender Elo + critical-FN safety shield + ASCII battle card & dark-mode SVG passport |
+| `foundry interop {unsloth,abliteration,quant-ladder,llama-pack,hf-card}` | Unsloth PEFT/SLSA inspector, abliteration F1-retention gate, GGUF quant ladder, Modelfile, and HF Model Card |
+| `foundry-verify {proofpack,registry,bundle,lockfile}` | Air-gapped standalone verifier supporting keyring quorum, federated orgs/expiry, and `--crl` revocation |
 | `foundry ship` | One-command pipeline: `validate` -> `scan-pii` -> `preflight` -> `run` -> `sign` -> `anchor` -> `promote` -> `proofpack` -> `report` |
 | `foundry mcp {generate-suite,serve}` | Generate adversarial MCP tool suites or run a read-only JSON-RPC 2.0 governance MCP server |
 | `foundry demo` / `eval` / `policy-demo` | Deterministic synthetic reconciliation & tool-policy demonstrations |
