@@ -1,0 +1,28 @@
+- id: hfoundry-scan-pii
+  name: Hardonian Foundry PII & Secret Scan
+  description: Block commits with unredacted PII or API secrets in JSON/JSONL evaluation datasets.
+  entry: hfoundry refinery scan-pii --data
+  language: python
+  types_or: [json]
+  files: \.jsonl?$
+
+- id: hfoundry-verify-lock
+  name: Hardonian Foundry Lockfile Check
+  description: Verify prompt, MCP tool-schema, and task-spec lockfile integrity (foundry.lock.json).
+  entry: hfoundry verify-lock --lockfile foundry.lock.json
+  language: python
+  pass_filenames: false
+
+- id: hfoundry-validate-dataset
+  name: Hardonian Foundry Task Dataset Validation
+  description: Validate family-disjointness, label coverage, and prompt uniqueness on task specs.
+  entry: hfoundry refinery validate-dataset --task-spec
+  language: python
+  files: spec\.json$
+
+- id: hfoundry-verify-proofpack
+  name: Hardonian Foundry Proofpack v2 Verification
+  description: Verify read-only Proofpack v2 cryptographic digests and human-review invariants.
+  entry: hfoundry refinery verify-proofpack --require-promoted
+  language: python
+  files: \.proofpack\.json$

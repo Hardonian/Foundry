@@ -17,6 +17,12 @@ keywords = [
   "ed25519",
   "model-lifecycle",
   "mlops",
+  "mcp",
+  "sarif",
+  "lockfile",
+  "agent-safety",
+  "pytest-plugin",
+  "drift-detection",
 ]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
@@ -65,6 +71,10 @@ all = ["hardonian-foundry[signing,dev,train]"]
 
 [project.scripts]
 foundry = "hardonian_foundry.cli:main"
+hfoundry = "hardonian_foundry.cli:main"
+
+[project.entry-points.pytest11]
+hardonian_foundry = "hardonian_foundry.pytest_plugin"
 
 [tool.setuptools.packages.find]
 where = ["src"]

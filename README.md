@@ -1,4 +1,4 @@
-h# Foundry
+# Hardonian Foundry
 
 [![CI](https://github.com/Hardonian/Foundry/actions/workflows/ci.yml/badge.svg)](https://github.com/Hardonian/Foundry/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
@@ -6,6 +6,8 @@ h# Foundry
 [![Status: v1.0 stable](https://img.shields.io/badge/status-v1.0%20stable-brightgreen)](#honest-status)
 
 **Evidence-first model lifecycle for AI agents.** Every evaluation run becomes a tamper-evident record, and model promotion **fails closed** until the evidence actually justifies it. No model gets promoted on vibes.
+
+> **Package & CLI Disambiguation:** **`hardonian-foundry`** (`hfoundry` / `foundry` CLI) — zero-dependency cryptographic evidence ledger, prompt/tool-schema lockfile, `pytest` gate plugin, and fail-closed promotion gate *(not affiliated with Paradigm Foundry `forge`, Palantir Foundry, CrowdStrike Foundry, or Azure AI Foundry; use `hfoundry` whenever another `foundry` binary is on `PATH`)*.
 
 ![Refinery: validate, preflight, run, inspect, promote](docs/assets/refinery-demo.gif)
 
