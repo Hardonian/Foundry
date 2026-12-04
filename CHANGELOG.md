@@ -30,6 +30,9 @@ based on Keep a Changelog; this project uses Semantic Versioning.
   - Added `drift.py` (`evaluate_prediction_drift`, `foundry refinery drift`) computing Laplace-smoothed PSI, TVD, abstention deltas, confidence drops, and latency p95 regressions.
   - Added `pipeline.py` (`quick_gate`, `ship_pipeline`, `foundry ship`) and built-in `pytest11` plugin `pytest_plugin.py` (`foundry_gate` fixture / `FoundryGateHelper`).
   - Added `"lockfile"` and `"drift-report"` Draft 2020-12 JSON Schemas in `schemas.py`.
+- **Sovereign Open-Weight Tooling (`open_weights.py`, `arena.py`, `hfoundry weights`, `arena`, `passport`):**
+  - Added zero-dependency `.safetensors` and `.gguf` v2/v3 header parsers + fail-closed pickle RCE blocker (`inspect_weights`, `inspect_safetensors`, `inspect_gguf`), OSI-permissive vs. open-washed license classifier (`classify_weight_license`), curated open-weight catalog + RAM fit (`list_sovereign_catalog`, `estimate_sovereign_footprint`), and SVG Sovereign Model Passport renderer (`render_passport_svg`).
+  - Added head-to-head local contender benchmarking (`run_arena`, `render_arena_card`) with symmetric batch Elo updates, critical-FN disqualification shields, and safety-constrained Pareto frontier ranking.
 
 ## [1.0.0] - 2026-11-14
 

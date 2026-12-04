@@ -132,7 +132,7 @@ def audit_report_to_sarif(
             )
 
     rules = [rules_by_id[k] for k in sorted(rules_by_id)]
-    return _build_run(rules, results, tool_version=__version__)
+    return _build_run(rules, results)
 
 
 def pii_scan_to_sarif(
@@ -175,7 +175,7 @@ def pii_scan_to_sarif(
         )
 
     rules = [rules_by_id[k] for k in sorted(rules_by_id)]
-    return _build_run(rules, results, tool_version=__version__)
+    return _build_run(rules, results)
 
 
 def trajectory_eval_to_sarif(
@@ -217,7 +217,7 @@ def trajectory_eval_to_sarif(
         )
 
     rules = [rules_by_id[k] for k in sorted(rules_by_id)]
-    return _build_run(rules, results, tool_version=__version__)
+    return _build_run(rules, results)
 
 
 def lockfile_result_to_sarif(
@@ -276,4 +276,4 @@ def lockfile_result_to_sarif(
         )
 
     rules = [rules_by_id[k] for k in sorted(rules_by_id)]
-    return _build_run(rules, results, tool_version=__version__)
+    return _build_run(rules, results)

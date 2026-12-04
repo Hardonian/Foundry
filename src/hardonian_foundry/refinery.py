@@ -5,6 +5,7 @@ Synthetic-only research baseline. Never deploy for real financial data or autono
 from __future__ import annotations
 
 from . import signing
+from .arena import render_arena_card, run_arena
 from .artifact import create_build_attestation, verify_build_attestation
 from .baseline import (
     dataset as default_dataset,
@@ -25,6 +26,17 @@ from .evidence import append as evidence_append
 from .evidence import verify_entries as evidence_verify_entries
 from .licensing import evaluate as evaluate_license
 from .lockfile import create_lockfile, verify_lockfile
+from .open_weights import (
+    SOVEREIGN_OPEN_WEIGHT_CATALOG,
+    classify_weight_license,
+    estimate_sovereign_footprint,
+    generate_sovereign_manifest,
+    inspect_gguf,
+    inspect_safetensors,
+    inspect_weights,
+    list_sovereign_catalog,
+    render_passport_svg,
+)
 from .pipeline import quick_gate, ship_pipeline
 from .proofpack import build_proofpack, verify_proofpack
 from .pytest_plugin import FoundryGateHelper
@@ -99,6 +111,7 @@ __all__ = [
     "DEFAULT_RUNS_DIR",
     "FoundryGateHelper",
     "LocalPemSignerProvider",
+    "SOVEREIGN_OPEN_WEIGHT_CATALOG",
     "SignerProvider",
     "WormDirectoryAnchorSink",
     "_code_digest",
@@ -109,6 +122,7 @@ __all__ = [
     "audit_report_to_sarif",
     "build_proofpack",
     "canonical",
+    "classify_weight_license",
     "cohens_kappa",
     "compare_task_predictions",
     "create_build_attestation",
@@ -118,6 +132,7 @@ __all__ = [
     "default_dataset",
     "diff_runs",
     "digest",
+    "estimate_sovereign_footprint",
     "evaluate_compliance_profile",
     "evaluate_dataset",
     "evaluate_license",
@@ -133,10 +148,15 @@ __all__ = [
     "fleiss_kappa",
     "generate_audit_report",
     "generate_dataset_card",
+    "generate_sovereign_manifest",
     "get_model",
+    "inspect_gguf",
     "inspect_run",
+    "inspect_safetensors",
+    "inspect_weights",
     "list_models",
     "list_runs",
+    "list_sovereign_catalog",
     "load_keyring",
     "load_keyring_policy",
     "lockfile_result_to_sarif",
@@ -145,19 +165,21 @@ __all__ = [
     "quick_gate",
     "reconciliation",
     "register_model",
+    "render_arena_card",
     "render_audit_html",
-    "ship_pipeline",
-    "trajectory_eval_to_sarif",
-    "verify_lockfile",
+    "render_passport_svg",
     "resolve_ledger_path",
     "resolve_run_dir",
+    "run_arena",
     "run_preflight",
     "scan_dataset_pii",
     "score_predictions",
+    "ship_pipeline",
     "sign_run",
     "signing",
     "split",
     "split_task_dataset",
+    "trajectory_eval_to_sarif",
     "validate_and_split_dataset",
     "validate_dataset",
     "validate_run_id",
@@ -165,6 +187,7 @@ __all__ = [
     "validate_task_dataset",
     "verify_build_attestation",
     "verify_bundle",
+    "verify_lockfile",
     "verify_proofpack",
     "verify_registry",
 ]

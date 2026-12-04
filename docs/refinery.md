@@ -200,7 +200,11 @@ hfoundry schema [name] [--all] [--out <path>]
 hfoundry import --from {promptfoo,inspect-ai,lm-eval,mlflow} --input eval.json --out-dir imported-task/ [--task-id <id>] [--labels a,b]
 hfoundry lock prompts/ tools.json spec.json --out foundry.lock.json [--key-file sign.pem]
 hfoundry verify-lock --lockfile foundry.lock.json [--keyring keyring.json] [--format json|sarif]
+hfoundry weights catalog --ram-gb 16 --quant q4_k_m
+hfoundry weights inspect adapter.safetensors --emit-manifest manifest.json
+hfoundry arena --task-spec spec.json --contender qwen3=qwen3.jsonl --contender smollm=smollm.jsonl --format card
 hfoundry ship --task-spec spec.json --baseline-predictions base.jsonl --model-predictions mod.jsonl --manifest manifest.json --key-file sign.pem --keyring keyring.json --worm-dir worm/ --proofpack-out pack.json --report-out report.sarif.json --report-format sarif
+hfoundry passport pack.json --out passport.svg
 hfoundry mcp generate-suite --tools-schema tools.json --out-dir mcp-suite/ [--task-id <id>] [--seed 42]
 hfoundry mcp serve [--output-root .foundry/runs]
 ```

@@ -20,7 +20,6 @@ from .baseline import dataset as default_dataset
 from .baseline import reconciliation
 from .canonical import digest
 from .compliance import evaluate_compliance_profile, render_audit_html
-from .sarif import audit_report_to_sarif
 from .evidence import append as evidence_append
 from .evidence import verify_entries as evidence_verify_entries
 from .refinery_preflight import run_preflight
@@ -33,6 +32,7 @@ from .refinery_validation import (
     validate_and_split_dataset,
     validate_run_id,
 )
+from .sarif import audit_report_to_sarif
 from .task_eval import (
     load_jsonl,
     load_predictor_dataset,

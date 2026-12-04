@@ -1011,6 +1011,129 @@ def _handle_ship(args: argparse.Namespace, *, json_errors: bool) -> int:
     return EXIT_OK if res["promoted"] else EXIT_BLOCKED_OR_ERROR
 
 
+def _handle_weights(args: argparse.Namespace, *, json_errors: bool) -> int:
+    from .open_weights import (
+        classify_weight_license,
+        generate_sovereign_manifest,
+        inspect_weights,
+        list_sovereign_catalog,
+    )
+
+    try:
+        if args.weights_action == "catalog":
+            models = list_sovereign_catalog(
+                tier=args.tier,
+                available_ram_gb=args.ram_gb,
+                quant=args.quant,
+            )
+            _emit_json({"models": models, "count": len(models), "quant": args.quant})
+            return EXIT_OK
+
+        if args.emit_manifest:
+            gen = generate_sovereign_manifest(
+                args.path,
+                name=args.name,
+                license_id=args.license_id,
+            )
+            out_p = Path(args.emit_manifest).resolve()
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(json.dumps(gen["manifest"], indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            _emit_json({**gen, "manifest_path": str(out_p)})
+            return EXIT_OK
+
+        insp = inspect_weights(args.path, compute_sha256=not args.no_sha256)
+        if insp.get("safe_format"):
+            insp["sovereignty"] = classify_weight_license(args.license_id or insp.get("license_hint"))
+        _emit_json(insp)
+        return EXIT_OK if insp.get("safe_format") else EXIT_BLOCKED_OR_ERROR
+    except (FileNotFoundError, ValueError, TypeError, OSError, json.JSONDecodeError) as exc:
+        return _emit_error(f"Weights error: {exc}", exc=exc, json_errors=json_errors, exit_code=EXIT_BLOCKED_OR_ERROR)
+
+
+def _handle_arena(args: argparse.Namespace, *, json_errors: bool) -> int:
+    from .arena import render_arena_card, run_arena
+    from .task_eval import load_jsonl, validate_spec
+
+    try:
+        spec_path = Path(args.task_spec).resolve()
+        spec = _load_json_file(str(spec_path), "task spec")
+        spec_errs = validate_spec(spec)
+        if spec_errs:
+            raise ValueError(f"invalid task spec: {'; '.join(spec_errs)}")
+        if args.data:
+            data_path = Path(args.data).resolve()
+        else:
+            rel_ds = spec.get("dataset_path")
+            if not isinstance(rel_ds, str) or not rel_ds:
+                raise ValueError("--data is required when task spec omits dataset_path")
+            data_path = (spec_path.parent / rel_ds).resolve()
+            if not data_path.is_relative_to(spec_path.parent):
+                raise ValueError("dataset_path escapes task spec directory")
+        dataset_records = load_jsonl(data_path)
+
+        contenders: dict[str, list[dict[str, Any]]] = {}
+        for item in args.contender:
+            if "=" not in item:
+                raise ValueError(f"invalid --contender {item!r}; expected NAME=PREDS.JSONL")
+            name, pred_path = item.split("=", 1)
+            clean_name = name.strip()
+            if not clean_name or clean_name in contenders:
+                raise ValueError(f"duplicate or empty contender name: {name!r}")
+            contenders[clean_name] = load_jsonl(pred_path)
+
+        res = run_arena(spec, dataset_records, contenders)
+        if args.format == "json":
+            if args.out:
+                out_p = Path(args.out).resolve()
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps(res, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            _emit_json(res)
+        else:
+            rendered = render_arena_card(res, fmt=args.format)
+            if args.out:
+                out_p = Path(args.out).resolve()
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(rendered + "\n", encoding="utf-8")
+                _emit_json({"status": "WRITTEN", "champion": res["champion"], "out_path": str(out_p)})
+            else:
+                print(rendered)
+        return EXIT_OK if res["champion"] is not None else EXIT_CHECK_FAILED
+    except (FileNotFoundError, ValueError, TypeError, OSError, json.JSONDecodeError) as exc:
+        return _emit_error(f"Arena error: {exc}", exc=exc, json_errors=json_errors, exit_code=EXIT_BLOCKED_OR_ERROR)
+
+
+def _handle_passport(args: argparse.Namespace, *, json_errors: bool) -> int:
+    from .canonical import digest
+    from .open_weights import render_passport_svg
+    from .refinery import generate_audit_report, load_keyring
+
+    try:
+        target_p = Path(args.target)
+        if target_p.is_file():
+            source = json.loads(target_p.read_text(encoding="utf-8"))
+        else:
+            keyring = load_keyring(args.keyring) if args.keyring else None
+            source = generate_audit_report(
+                args.target,
+                output_root=args.output_root,
+                keyring=keyring,
+            )
+        svg = render_passport_svg(source, title=args.title)
+        out_p = Path(args.out).resolve()
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(svg + "\n", encoding="utf-8")
+        _emit_json({
+            "status": "WRITTEN",
+            "run_id": source.get("run_id"),
+            "promoted": bool(source.get("promoted") is True),
+            "out_path": str(out_p),
+            "svg_sha256": digest(svg),
+        })
+        return EXIT_OK
+    except (FileNotFoundError, ValueError, TypeError, OSError, json.JSONDecodeError) as exc:
+        return _emit_error(f"Passport error: {exc}", exc=exc, json_errors=json_errors, exit_code=EXIT_BLOCKED_OR_ERROR)
+
+
 def _add_tenant_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--tenant-id", default=None, help="tenant identifier for fail-closed scoping")
     parser.add_argument("--request-id", default=None, help="request identifier for tenant context")
@@ -1395,6 +1518,34 @@ def _build_parser() -> _FoundryArgumentParser:
     )
     _add_tenant_args(ship_parser)
 
+    weights_parser = sub.add_parser("weights", parents=[common], help="sovereign open-weight inspection (.safetensors/.gguf), pickle blocking, and hardware catalog")
+    weights_sub = weights_parser.add_subparsers(dest="weights_action", required=True)
+    winspect = weights_sub.add_parser("inspect", parents=[common], help="inspect open-weight file headers cleanly without executing pickle")
+    winspect.add_argument("path", help="path to model weight file (.safetensors, .gguf, or candidate file)")
+    winspect.add_argument("--no-sha256", action="store_true", help="skip full streaming SHA-256 digest calculation")
+    winspect.add_argument("--emit-manifest", default=None, help="optional path to write verified licensing manifest JSON")
+    winspect.add_argument("--name", default=None, help="optional model name override for --emit-manifest")
+    winspect.add_argument("--license-id", default=None, help="optional SPDX license identifier override")
+
+    wcat = weights_sub.add_parser("catalog", parents=[common], help="list curated OSI-permissive open-weight models and RAM fit")
+    wcat.add_argument("--tier", default=None, help="filter by sovereign openness tier")
+    wcat.add_argument("--ram-gb", type=float, default=None, help="available RAM/VRAM budget in GB")
+    wcat.add_argument("--quant", choices=["bf16", "q8_0", "q4_k_m", "qlora_4bit_train"], default="q4_k_m", help="quantization profile")
+
+    arena_parser = sub.add_parser("arena", parents=[common], help="benchmark local model contenders head-to-head with Elo and Pareto safety shield")
+    arena_parser.add_argument("--task-spec", required=True, help="path to task specification JSON")
+    arena_parser.add_argument("--data", default=None, help="optional task dataset JSONL override")
+    arena_parser.add_argument("--contender", action="append", required=True, metavar="NAME=PREDS.JSONL", help="named contender predictions JSONL (specify >=2)")
+    arena_parser.add_argument("--format", choices=["card", "json", "markdown"], default="card", help="arena output format")
+    arena_parser.add_argument("--out", default=None, help="optional output path")
+
+    passport_parser = sub.add_parser("passport", parents=[common], help="render a dark-mode SVG Sovereign Model Passport badge")
+    passport_parser.add_argument("target", help="path to Proofpack v2 JSON or run_id")
+    passport_parser.add_argument("--output-root", default=None, help="path to Refinery runs directory when target is run_id")
+    passport_parser.add_argument("--keyring", default=None, help="optional trusted keyring JSON when target is run_id")
+    passport_parser.add_argument("--title", default=None, help="optional passport card title")
+    passport_parser.add_argument("--out", required=True, help="output SVG file path")
+
     return parser
 
 
@@ -1423,6 +1574,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "lock": lambda: _handle_lock(args, json_errors=json_errors),
         "verify-lock": lambda: _handle_verify_lock(args, json_errors=json_errors),
         "ship": lambda: _handle_ship(args, json_errors=json_errors),
+        "weights": lambda: _handle_weights(args, json_errors=json_errors),
+        "arena": lambda: _handle_arena(args, json_errors=json_errors),
+        "passport": lambda: _handle_passport(args, json_errors=json_errors),
     }
     return handlers[args.command]()
 

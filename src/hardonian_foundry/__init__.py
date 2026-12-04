@@ -1,6 +1,7 @@
 """Hardonian Foundry: offline-first, evidence-gated model evaluation and lifecycle suite."""
 from __future__ import annotations
 
+from .arena import render_arena_card, run_arena
 from .artifact import (
     add_artifact,
     create_build_attestation,
@@ -28,6 +29,17 @@ from .importers import (
 )
 from .lockfile import create_lockfile, verify_lockfile
 from .mcp_tools import FoundryMcpServer, generate_mcp_adversarial_suite
+from .open_weights import (
+    SOVEREIGN_OPEN_WEIGHT_CATALOG,
+    classify_weight_license,
+    estimate_sovereign_footprint,
+    generate_sovereign_manifest,
+    inspect_gguf,
+    inspect_safetensors,
+    inspect_weights,
+    list_sovereign_catalog,
+    render_passport_svg,
+)
 from .pipeline import quick_gate, ship_pipeline
 from .proofpack import build_proofpack, verify_proofpack
 from .provider import (
@@ -109,6 +121,7 @@ __all__ = [
     "COMPLIANCE_PROFILES",
     "IMPORT_FORMATS",
     "PROVIDER_PRESETS",
+    "SOVEREIGN_OPEN_WEIGHT_CATALOG",
     "TEMPLATES",
     "AnchorSink",
     "CallbackSignerProvider",
@@ -133,6 +146,7 @@ __all__ = [
     "bootstrap_ci",
     "build_proofpack",
     "canonical",
+    "classify_weight_license",
     "cohens_kappa",
     "compare_task_predictions",
     "create_build_attestation",
@@ -142,6 +156,7 @@ __all__ = [
     "create_task_run",
     "diff_runs",
     "digest",
+    "estimate_sovereign_footprint",
     "evaluate_compliance_profile",
     "evaluate_policy_bundle",
     "evaluate_prediction_drift",
@@ -153,6 +168,7 @@ __all__ = [
     "generate_audit_report",
     "generate_dataset_card",
     "generate_mcp_adversarial_suite",
+    "generate_sovereign_manifest",
     "get_artifact_path",
     "get_model",
     "get_schema",
@@ -162,11 +178,15 @@ __all__ = [
     "import_mlflow",
     "import_promptfoo",
     "init_project",
+    "inspect_gguf",
     "inspect_run",
+    "inspect_safetensors",
+    "inspect_weights",
     "list_artifacts",
     "list_models",
     "list_runs",
     "list_schemas",
+    "list_sovereign_catalog",
     "load_jsonl",
     "load_keyring",
     "load_keyring_policy",
@@ -177,8 +197,11 @@ __all__ = [
     "predict_batch",
     "quick_gate",
     "register_model",
+    "render_arena_card",
     "render_audit_html",
+    "render_passport_svg",
     "resolve_provider_origin",
+    "run_arena",
     "run_preflight",
     "scan_dataset_pii",
     "score_predictions",

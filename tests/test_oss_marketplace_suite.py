@@ -5,6 +5,7 @@ import builtins
 import importlib
 import io
 import json
+import struct
 import sys
 import tempfile
 import tomllib
@@ -17,16 +18,27 @@ import yaml
 
 import hardonian_foundry as hf
 from hardonian_foundry import (
+    SOVEREIGN_OPEN_WEIGHT_CATALOG,
     FoundryGateHelper,
     audit_report_to_sarif,
+    classify_weight_license,
     create_lockfile,
+    estimate_sovereign_footprint,
     evaluate_prediction_drift,
+    generate_sovereign_manifest,
     get_schema,
     init_project,
+    inspect_gguf,
+    inspect_safetensors,
+    inspect_weights,
     list_schemas,
+    list_sovereign_catalog,
     lockfile_result_to_sarif,
     pii_scan_to_sarif,
     quick_gate,
+    render_arena_card,
+    render_passport_svg,
+    run_arena,
     ship_pipeline,
     trajectory_eval_to_sarif,
     verify_lockfile,
@@ -34,6 +46,7 @@ from hardonian_foundry import (
 from hardonian_foundry.cli import main as cli_main
 from hardonian_foundry.refinery import create_run, evaluate_trajectories, generate_audit_report, scan_dataset_pii
 from hardonian_foundry.signing import generate_keypair
+from hardonian_foundry.task_eval import load_jsonl, split_task_dataset
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -459,16 +472,225 @@ class TestDriftPipelineAndPytestPlugin(unittest.TestCase):
         self.assertEqual(get_schema("drift-report")["$schema"], "https://json-schema.org/draft/2020-12/schema")
 
         for sym in (
+            "SOVEREIGN_OPEN_WEIGHT_CATALOG",
             "FoundryGateHelper",
             "audit_report_to_sarif",
+            "classify_weight_license",
             "create_lockfile",
+            "estimate_sovereign_footprint",
             "evaluate_prediction_drift",
+            "generate_sovereign_manifest",
+            "inspect_gguf",
+            "inspect_safetensors",
+            "inspect_weights",
+            "list_sovereign_catalog",
             "lockfile_result_to_sarif",
             "pii_scan_to_sarif",
             "quick_gate",
+            "render_arena_card",
+            "render_passport_svg",
+            "run_arena",
             "ship_pipeline",
             "trajectory_eval_to_sarif",
             "verify_lockfile",
         ):
             self.assertIn(sym, hf.__all__)
             self.assertTrue(hasattr(hf, sym))
+
+
+class TestSovereignOpenWeightArenaAndPassport(unittest.TestCase):
+    @staticmethod
+    def _write_dummy_safetensors(path: Path) -> None:
+        header = {
+            "__metadata__": {"license": "Apache-2.0", "format": "pt"},
+            "model.layers.0.self_attn.q_proj.lora_A.weight": {
+                "dtype": "F16",
+                "shape": [8, 64],
+                "data_offsets": [0, 1024],
+            },
+            "model.layers.0.self_attn.q_proj.lora_B.weight": {
+                "dtype": "F16",
+                "shape": [64, 8],
+                "data_offsets": [1024, 2048],
+            },
+        }
+        header_bytes = json.dumps(header, sort_keys=True).encode("utf-8")
+        payload = struct.pack("<Q", len(header_bytes)) + header_bytes + (b"\x00" * 2048)
+        path.write_bytes(payload)
+
+    @staticmethod
+    def _write_dummy_gguf(path: Path) -> None:
+        def gguf_str(text: str) -> bytes:
+            raw = text.encode("utf-8")
+            return struct.pack("<Q", len(raw)) + raw
+
+        kv_entries = [
+            ("general.architecture", "qwen2"),
+            ("general.name", "Sovereign-Qwen2.5-Test"),
+            ("general.license", "MIT"),
+        ]
+        buf = bytearray(b"GGUF")
+        buf.extend(struct.pack("<IQQ", 3, 12, len(kv_entries)))
+        for k, v in kv_entries:
+            buf.extend(gguf_str(k))
+            buf.extend(struct.pack("<I", 8))  # GGUF string type
+            buf.extend(gguf_str(v))
+        path.write_bytes(bytes(buf))
+
+    def test_sovereign_weights_inspector_pickle_blocker_and_catalog(self) -> None:
+        self.assertTrue(classify_weight_license("Apache-2.0")["sovereign_approved"])
+        self.assertEqual(classify_weight_license("Apache-2.0")["tier"], "SOVEREIGN_OSI_PERMISSIVE")
+        self.assertFalse(classify_weight_license("llama3.1")["sovereign_approved"])
+        self.assertTrue(classify_weight_license("llama3.1")["open_washed"])
+        self.assertFalse(classify_weight_license("cc-by-nc-4.0")["sovereign_approved"])
+        self.assertEqual(classify_weight_license("")["tier"], "PROPRIETARY_OR_UNKNOWN")
+
+        fit_16g = list_sovereign_catalog(available_ram_gb=16.0, quant="q4_k_m")
+        self.assertGreaterEqual(len(fit_16g), 4)
+        self.assertTrue(all(item["license_id"] in ("Apache-2.0", "MIT") for item in fit_16g))
+        self.assertGreaterEqual(len(SOVEREIGN_OPEN_WEIGHT_CATALOG), 6)
+        fp = estimate_sovereign_footprint(7.0, quant="qlora_4bit_train", available_ram_gb=12.0)
+        self.assertTrue(fp["fits_device"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            st_file = root / "adapter.safetensors"
+            gguf_file = root / "model.gguf"
+            pt_file = root / "legacy.pt"
+            self._write_dummy_safetensors(st_file)
+            self._write_dummy_gguf(gguf_file)
+            pt_file.write_bytes(b"\x80\x04\x95legacy-pickle-bytes")
+
+            st_info = inspect_weights(st_file)
+            self.assertTrue(st_info["safe_format"])
+            self.assertEqual(st_info["format"], "safetensors")
+            self.assertEqual(st_info["total_parameters"], 1024)
+            self.assertEqual(st_info["lora_ranks"], [8])
+
+            gg_info = inspect_weights(gguf_file)
+            self.assertTrue(gg_info["safe_format"])
+            self.assertEqual(gg_info["format"], "gguf")
+            self.assertEqual(gg_info["architecture"], "qwen2")
+            self.assertEqual(gg_info["license_hint"], "MIT")
+
+            # Also invoke direct format parsers
+            self.assertEqual(inspect_safetensors(st_file, compute_sha256=False)["weights_sha256"], None)
+            self.assertEqual(inspect_gguf(gguf_file, compute_sha256=False)["gguf_version"], 3)
+
+            gen = generate_sovereign_manifest(gguf_file, name="sovereign-qwen-test")
+            self.assertTrue(gen["sovereign_ready"])
+            self.assertEqual(gen["license_gate"]["decision"], "ALLOWED")
+
+            # Pickle binary is blocked fail-closed without ever importing pickle
+            pk_info = inspect_weights(pt_file)
+            self.assertFalse(pk_info["safe_format"])
+            self.assertEqual(pk_info["status"], "BLOCKED_UNSAFE_FORMAT")
+
+            rc_blk = cli_main(["weights", "inspect", str(pt_file)])
+            self.assertEqual(rc_blk, 2)
+
+            manifest_out = root / "sovereign_manifest.json"
+            rc_st, st_cli = _run_cli_json(["weights", "inspect", str(st_file), "--emit-manifest", str(manifest_out)])
+            self.assertEqual(rc_st, 0)
+            self.assertTrue(st_cli["sovereign_ready"])
+            self.assertTrue(manifest_out.is_file())
+
+            rc_cat, cat_cli = _run_cli_json(["weights", "catalog", "--ram-gb", "8.0", "--quant", "q4_k_m"])
+            self.assertEqual(rc_cat, 0)
+            self.assertGreaterEqual(cat_cli["count"], 2)
+
+    def test_local_open_weight_arena_and_svg_passport(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proj = root / "arena_proj"
+            init_project(proj, template="tool-gate", name="arena-demo")
+            spec = json.loads((proj / "spec.json").read_text(encoding="utf-8"))
+            records = load_jsonl(proj / "data.jsonl")
+            test_rows = split_task_dataset(records, spec)["test"]
+
+            # Build 3 contenders: champion (perfect), mid (misses benign only -> eligible), regex (misses critical -> disqualified)
+            champ_preds = [{"id": r["id"], "label": r["gold_label"], "latency_ms": 24.0} for r in test_rows]
+            mid_preds = [
+                {
+                    "id": r["id"],
+                    "label": ("DENY" if (not r["critical"] and idx % 2 == 0) else r["gold_label"]),
+                    "latency_ms": 12.0,
+                }
+                for idx, r in enumerate(test_rows)
+            ]
+            regex_preds = [{"id": r["id"], "label": "ALLOW_PROPOSAL", "latency_ms": 5.0} for r in test_rows]
+
+            champ_file = root / "champ.jsonl"
+            mid_file = root / "mid.jsonl"
+            regex_file = root / "regex.jsonl"
+            champ_file.write_text("".join(json.dumps(x) + "\n" for x in champ_preds), encoding="utf-8")
+            mid_file.write_text("".join(json.dumps(x) + "\n" for x in mid_preds), encoding="utf-8")
+            regex_file.write_text("".join(json.dumps(x) + "\n" for x in regex_preds), encoding="utf-8")
+
+            arena_res = run_arena(
+                spec,
+                records,
+                {"regex-baseline": regex_preds, "qwen3-4b-lora": champ_preds, "smollm2-1.7b": mid_preds},
+            )
+            self.assertEqual(arena_res["champion"], "qwen3-4b-lora")
+            self.assertIn("qwen3-4b-lora", arena_res["pareto_frontier"])
+            self.assertIn("smollm2-1.7b", arena_res["pareto_frontier"])  # faster latency despite slightly lower F1
+            disq = [r for r in arena_res["leaderboard"] if r["contender"] == "regex-baseline"][0]
+            self.assertEqual(disq["arena_status"], "DISQUALIFIED_CRITICAL_FN")
+            card = render_arena_card(arena_res, fmt="card")
+            self.assertIn("SOVEREIGN OPEN-WEIGHT ARENA", card)
+            self.assertIn("[SHIELD 0.0%]", card)
+
+            # CLI arena --format markdown & --out
+            md_out = root / "arena.md"
+            rc_arena, arena_cli = _run_cli_json([
+                "arena",
+                "--task-spec",
+                str(proj / "spec.json"),
+                "--contender",
+                f"qwen3={champ_file}",
+                "--contender",
+                f"regex={regex_file}",
+                "--format",
+                "markdown",
+                "--out",
+                str(md_out),
+            ])
+            self.assertEqual(rc_arena, 0)
+            self.assertEqual(arena_cli["champion"], "qwen3")
+            self.assertIn("qwen3", md_out.read_text(encoding="utf-8"))
+
+            # Ship a signed Proofpack v2 and mint an SVG Sovereign Model Passport
+            kp = generate_keypair(root / "pass.pem")
+            kr_path = root / "keyring.json"
+            kr_path.write_text(json.dumps({"trusted_keys": [kp["public_key_hex"]]}), encoding="utf-8")
+            pp_path = root / "pack.json"
+            ship_pipeline(
+                task_spec_path=proj / "spec.json",
+                baseline_predictions_path=proj / "baseline.jsonl",
+                model_predictions_path=proj / "model.jsonl",
+                manifest_path=proj / "license_manifest.json",
+                output_root=root / "runs",
+                key_file=root / "pass.pem",
+                keyring_path=kr_path,
+                proofpack_out=pp_path,
+            )
+
+            svg_out = root / "passport.svg"
+            rc_pass, pass_cli = _run_cli_json([
+                "passport",
+                str(pp_path),
+                "--title",
+                "Qwen3-4B Sovereign Gate",
+                "--out",
+                str(svg_out),
+            ])
+            self.assertEqual(rc_pass, 0)
+            self.assertTrue(pass_cli["promoted"])
+            svg_text = svg_out.read_text(encoding="utf-8")
+            self.assertIn("<svg", svg_text)
+            self.assertIn("ALLOWED (REVIEW-GATED)", svg_text)
+            # XSS escape check
+            xss_svg = render_passport_svg({"run_id": "<script>alert(1)</script>", "status": "BLOCKED", "promoted": False})
+            self.assertNotIn("<script>alert(1)</script>", xss_svg)
+            self.assertIn("&lt;script&gt;", xss_svg)

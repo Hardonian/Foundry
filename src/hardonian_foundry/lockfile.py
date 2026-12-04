@@ -300,7 +300,8 @@ def verify_lockfile(
         raw_bytes = fp.read_bytes()
         live_sha = hashlib.sha256(raw_bytes).hexdigest()
         if live_sha != entry.get("sha256"):
-            old_sum = entry.get("contract_summary") if isinstance(entry.get("contract_summary"), dict) else {}
+            raw_old = entry.get("contract_summary")
+            old_sum: dict[str, Any] = raw_old if isinstance(raw_old, dict) else {}
             new_sum = _summarize_contract(fp, raw_bytes)
             if old_sum.get("kind") == "mcp_tools_schema" and new_sum.get("kind") == "mcp_tools_schema":
                 old_tools = set(old_sum.get("tool_names") or [])

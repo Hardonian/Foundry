@@ -31,6 +31,8 @@ Every command below is cross-platform (`ubuntu-latest`, `windows-latest`, `macos
 | `foundry init` / `schema` | Scaffold runnable synthetic projects (`classifier`, `tool-gate`, `trajectory`, `reconciliation`) and export Draft 2020-12 JSON Schemas |
 | `foundry import --from {promptfoo,inspect-ai,lm-eval,mlflow}` | Convert external eval logs into hash-chained Foundry task directories |
 | `foundry lock` / `verify-lock` | Cryptographic `foundry.lock.json` pinning prompts, MCP tool schemas, and task specs (JSON or SARIF 2.1.0) |
+| `foundry weights {inspect,catalog}` | Pure-stdlib `.safetensors` / `.gguf` header inspector, pickle RCE blocker, and OSI-permissive RAM fit catalog |
+| `foundry arena` / `passport` | Head-to-head local contender Elo + critical-FN safety shield + ASCII battle card & dark-mode SVG passport |
 | `foundry ship` | One-command pipeline: `validate` -> `scan-pii` -> `preflight` -> `run` -> `sign` -> `anchor` -> `promote` -> `proofpack` -> `report` |
 | `foundry mcp {generate-suite,serve}` | Generate adversarial MCP tool suites or run a read-only JSON-RPC 2.0 governance MCP server |
 | `foundry demo` / `eval` / `policy-demo` | Deterministic synthetic reconciliation & tool-policy demonstrations |
@@ -87,6 +89,23 @@ import hardonian_foundry as hf
 qg = hf.quick_gate(records, labels=["ALLOW_PROPOSAL", "DENY", "ESCALATE_REVIEW"], baseline_fn=base_fn, model_fn=model_fn)
 res = hf.evaluate_promotion("<run_id>", output_root=".foundry/runs", keyring="keyring.json")
 report = hf.generate_audit_report("<run_id>", output_root=".foundry/runs", fmt="sarif")
+```
+
+### Sovereign Open-Weight & Local Arena Workflow
+
+```sh
+# 1. Pick an OSI-permissive open-weight model fitting your local RAM/VRAM budget
+hfoundry weights catalog --ram-gb 16 --quant q4_k_m
+
+# 2. Inspect binary .safetensors / .gguf headers safely (blocks .pt/.pkl pickle RCE) & emit manifest
+hfoundry weights inspect adapter.safetensors --emit-manifest manifest.json
+
+# 3. Pit local candidates head-to-head with Elo + Crit-FN safety shield
+hfoundry arena --task-spec my-gate/spec.json --contender qwen3=qwen3.jsonl --contender regex=baseline.jsonl --format card
+
+# 4. Ship signed Proofpack v2, SARIF report, and mint a shareable SVG Model Passport
+hfoundry ship --task-spec my-gate/spec.json --baseline-predictions my-gate/baseline.jsonl --model-predictions my-gate/model.jsonl --manifest manifest.json --key-file sign.pem --keyring keyring.json --proofpack-out pack.json --report-out report.sarif.json --report-format sarif
+hfoundry passport pack.json --out passport.svg
 ```
 
 Optional extras in [pyproject.toml](pyproject.toml):
