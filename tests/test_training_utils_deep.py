@@ -182,12 +182,14 @@ class TrainingUtilsDeepTest(unittest.TestCase):
 
         # check_disk_space
         with tempfile.TemporaryDirectory() as tmp:
-            # Valid space requirement
-            check_disk_space(tmp, min_free_bytes=1024)
+            # Valid space requirement (disable ratio guard so host drive fullness does not flake)
+            check_disk_space(tmp, min_free_bytes=1024, max_used_ratio=1.0)
 
-            # Excessive space requirement raises ValueError
+            # Excessive space or utilization watermark raises ValueError
             with self.assertRaises(ValueError):
                 check_disk_space(tmp, min_free_bytes=10**18)
+            with self.assertRaises(ValueError):
+                check_disk_space(tmp, min_free_bytes=1024, max_used_ratio=0.0)
 
             # acquire_training_lock
             lock_file = Path(tmp) / "train.lock"
