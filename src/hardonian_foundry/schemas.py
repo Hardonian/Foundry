@@ -177,6 +177,39 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
             "notes": {"type": "string"},
         },
     },
+    "lockfile": {
+        "$schema": _DRAFT_2020_12,
+        "$id": "https://hardonian.dev/schemas/foundry/lockfile.v1.json",
+        "title": "Foundry Prompt & Schema Lockfile (v1.0)",
+        "type": "object",
+        "required": ["schema_version", "lockfile_type", "created_at", "entry_count", "entries", "lockfile_sha256"],
+        "properties": {
+            "schema_version": {"const": "1.0"},
+            "lockfile_type": {"const": "hardonian.foundry.lockfile.v1"},
+            "created_at": {"type": "string"},
+            "entry_count": {"type": "integer", "minimum": 1},
+            "lockfile_sha256": {"type": "string", "pattern": _HEX64},
+            "entries": {"type": "array", "items": {"type": "object"}},
+            "signature": {"type": "object"},
+        },
+    },
+    "drift-report": {
+        "$schema": _DRAFT_2020_12,
+        "$id": "https://hardonian.dev/schemas/foundry/drift-report.v1.json",
+        "title": "Foundry Prediction & Calibration Drift Report (v1.0)",
+        "type": "object",
+        "required": ["status", "drifted", "review_required", "psi", "tvd", "abstention_delta", "alerts", "drift_sha256"],
+        "properties": {
+            "status": {"type": "string", "enum": ["STABLE", "DRIFT_ALERT"]},
+            "drifted": {"type": "boolean"},
+            "review_required": {"const": True},
+            "psi": {"type": "number", "minimum": 0.0},
+            "tvd": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+            "abstention_delta": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+            "alerts": {"type": "array", "items": {"type": "string"}},
+            "drift_sha256": {"type": "string", "pattern": _HEX64},
+        },
+    },
 }
 
 

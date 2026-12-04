@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import __version__
-
 SARIF_SCHEMA_URL = "https://json.schemastore.org/sarif-2.1.0.json"
 SARIF_VERSION = "2.1.0"
 
@@ -13,8 +11,12 @@ def _build_run(
     rules: list[dict[str, Any]],
     results: list[dict[str, Any]],
     *,
-    tool_version: str,
+    tool_version: str | None = None,
 ) -> dict[str, Any]:
+    if tool_version is None:
+        from . import __version__
+
+        tool_version = __version__
     return {
         "$schema": SARIF_SCHEMA_URL,
         "version": SARIF_VERSION,

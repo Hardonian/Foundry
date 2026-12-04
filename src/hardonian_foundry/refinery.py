@@ -19,11 +19,15 @@ from .compliance import (
     evaluate_policy_bundle,
     render_audit_html,
 )
+from .drift import evaluate_prediction_drift
 from .evidence import _append_with_builder as evidence_append_with_builder
 from .evidence import append as evidence_append
 from .evidence import verify_entries as evidence_verify_entries
 from .licensing import evaluate as evaluate_license
+from .lockfile import create_lockfile, verify_lockfile
+from .pipeline import quick_gate, ship_pipeline
 from .proofpack import build_proofpack, verify_proofpack
+from .pytest_plugin import FoundryGateHelper
 from .refinery_attestation import (
     AnchorSink,
     WormDirectoryAnchorSink,
@@ -66,6 +70,12 @@ from .registry import (
     register_model,
     verify_registry,
 )
+from .sarif import (
+    audit_report_to_sarif,
+    lockfile_result_to_sarif,
+    pii_scan_to_sarif,
+    trajectory_eval_to_sarif,
+)
 from .signing import (
     CallbackSignerProvider,
     LocalPemSignerProvider,
@@ -87,6 +97,7 @@ __all__ = [
     "AnchorSink",
     "CallbackSignerProvider",
     "DEFAULT_RUNS_DIR",
+    "FoundryGateHelper",
     "LocalPemSignerProvider",
     "SignerProvider",
     "WormDirectoryAnchorSink",
@@ -95,11 +106,13 @@ __all__ = [
     "_iter_ledger_entries",
     "anchor_run",
     "attach_license",
+    "audit_report_to_sarif",
     "build_proofpack",
     "canonical",
     "cohens_kappa",
     "compare_task_predictions",
     "create_build_attestation",
+    "create_lockfile",
     "create_run",
     "create_task_run",
     "default_dataset",
@@ -109,6 +122,7 @@ __all__ = [
     "evaluate_dataset",
     "evaluate_license",
     "evaluate_policy_bundle",
+    "evaluate_prediction_drift",
     "evaluate_promotion",
     "evaluate_trajectories",
     "evidence_append",
@@ -125,10 +139,16 @@ __all__ = [
     "list_runs",
     "load_keyring",
     "load_keyring_policy",
+    "lockfile_result_to_sarif",
     "parse_keyring",
+    "pii_scan_to_sarif",
+    "quick_gate",
     "reconciliation",
     "register_model",
     "render_audit_html",
+    "ship_pipeline",
+    "trajectory_eval_to_sarif",
+    "verify_lockfile",
     "resolve_ledger_path",
     "resolve_run_dir",
     "run_preflight",

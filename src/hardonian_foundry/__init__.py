@@ -16,6 +16,7 @@ from .compliance import (
     evaluate_policy_bundle,
     render_audit_html,
 )
+from .drift import evaluate_prediction_drift
 from .evidence import JsonlEvidenceStore, SQLiteEvidenceStore
 from .importers import (
     IMPORT_FORMATS,
@@ -25,7 +26,9 @@ from .importers import (
     import_mlflow,
     import_promptfoo,
 )
+from .lockfile import create_lockfile, verify_lockfile
 from .mcp_tools import FoundryMcpServer, generate_mcp_adversarial_suite
+from .pipeline import quick_gate, ship_pipeline
 from .proofpack import build_proofpack, verify_proofpack
 from .provider import (
     PROVIDER_PRESETS,
@@ -35,6 +38,7 @@ from .provider import (
     resolve_provider_origin,
     suggest,
 )
+from .pytest_plugin import FoundryGateHelper
 from .refinery import (
     AnchorSink,
     WormDirectoryAnchorSink,
@@ -61,6 +65,12 @@ from .registry import (
     list_models,
     register_model,
     verify_registry,
+)
+from .sarif import (
+    audit_report_to_sarif,
+    lockfile_result_to_sarif,
+    pii_scan_to_sarif,
+    trajectory_eval_to_sarif,
 )
 from .scaffold import TEMPLATES, init_project
 from .schemas import export_schemas, get_schema, list_schemas
@@ -103,6 +113,7 @@ __all__ = [
     "AnchorSink",
     "CallbackSignerProvider",
     "CircuitBreaker",
+    "FoundryGateHelper",
     "FoundryMcpServer",
     "JsonlEvidenceStore",
     "LocalPemSignerProvider",
@@ -118,6 +129,7 @@ __all__ = [
     "add_artifact",
     "anchor_run",
     "attach_license",
+    "audit_report_to_sarif",
     "bootstrap_ci",
     "build_proofpack",
     "canonical",
@@ -125,12 +137,14 @@ __all__ = [
     "compare_task_predictions",
     "create_build_attestation",
     "create_consent_receipt",
+    "create_lockfile",
     "create_run",
     "create_task_run",
     "diff_runs",
     "digest",
     "evaluate_compliance_profile",
     "evaluate_policy_bundle",
+    "evaluate_prediction_drift",
     "evaluate_promotion",
     "evaluate_trajectories",
     "export_bundle",
@@ -157,17 +171,22 @@ __all__ = [
     "load_keyring",
     "load_keyring_policy",
     "load_predictor_dataset",
+    "lockfile_result_to_sarif",
     "mcnemar_test",
+    "pii_scan_to_sarif",
     "predict_batch",
+    "quick_gate",
     "register_model",
     "render_audit_html",
     "resolve_provider_origin",
     "run_preflight",
     "scan_dataset_pii",
     "score_predictions",
+    "ship_pipeline",
     "sign_run",
     "split_task_dataset",
     "suggest",
+    "trajectory_eval_to_sarif",
     "validate_dataset",
     "validate_spec",
     "validate_task_dataset",
@@ -175,6 +194,7 @@ __all__ = [
     "verify_build_attestation",
     "verify_bundle",
     "verify_consent_receipt",
+    "verify_lockfile",
     "verify_proofpack",
     "verify_registry",
 ]

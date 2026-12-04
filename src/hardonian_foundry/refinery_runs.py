@@ -20,6 +20,7 @@ from .baseline import dataset as default_dataset
 from .baseline import reconciliation
 from .canonical import digest
 from .compliance import evaluate_compliance_profile, render_audit_html
+from .sarif import audit_report_to_sarif
 from .evidence import append as evidence_append
 from .evidence import verify_entries as evidence_verify_entries
 from .refinery_preflight import run_preflight
@@ -1094,9 +1095,9 @@ def generate_audit_report(
     out_path: str | Path | None = None,
     compliance_profile: str | None = None,
 ) -> dict[str, Any]:
-    """Generate a deterministic JSON, Markdown, or HTML compliance audit report for a tracked run."""
-    if fmt not in ("json", "markdown", "html"):
-        raise ValueError(f"unsupported report format {fmt!r}; expected 'json', 'markdown', or 'html'")
+    """Generate a deterministic JSON, Markdown, HTML, or SARIF audit report for a tracked run."""
+    if fmt not in ("json", "markdown", "html", "sarif"):
+        raise ValueError(f"unsupported report format {fmt!r}; expected 'json', 'markdown', 'html', or 'sarif'")
     if tenant_context is not None and not isinstance(tenant_context, TenantContext):
         raise ValueError("tenant_context must be a TenantContext instance")
 
@@ -1160,6 +1161,8 @@ def generate_audit_report(
     report["markdown"] = _render_audit_markdown(report)
     if fmt == "html":
         report["html"] = render_audit_html(report)
+    elif fmt == "sarif":
+        report["sarif"] = audit_report_to_sarif(report)
 
     if out_path is not None:
         raw_out = str(out_path)
@@ -1172,6 +1175,8 @@ def generate_audit_report(
             _write_text_atomic(dest, str(report["markdown"]))
         elif fmt == "html":
             _write_text_atomic(dest, str(report["html"]))
+        elif fmt == "sarif":
+            _write_json_atomic(dest, report["sarif"])
         else:
             _write_json_atomic(dest, report)
         report["saved_path"] = str(dest)
