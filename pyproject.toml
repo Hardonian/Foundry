@@ -93,7 +93,8 @@ select = ["E4", "E7", "E9", "F", "I", "B", "BLE", "W"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+# Repository tests also import the source-only scripts namespace.
+pythonpath = ["src", "."]
 addopts = "-ra -p no:hardonian_foundry"
 
 [tool.mypy]
