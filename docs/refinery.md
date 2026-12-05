@@ -203,8 +203,9 @@ hfoundry verify-lock --lockfile foundry.lock.json [--keyring keyring.json] [--fo
 hfoundry weights catalog --ram-gb 16 --quant q4_k_m
 hfoundry weights inspect adapter.safetensors --emit-manifest manifest.json
 hfoundry arena --task-spec spec.json --contender qwen3=qwen3.jsonl --contender smollm=smollm.jsonl --format card
-hfoundry ship --task-spec spec.json --baseline-predictions base.jsonl --model-predictions mod.jsonl --manifest manifest.json --key-file sign.pem --keyring keyring.json --worm-dir worm/ --proofpack-out pack.json --report-out report.sarif.json --report-format sarif
+hfoundry ship --task-spec spec.json --baseline-predictions base.jsonl --model-predictions mod.jsonl --manifest manifest.json --key-file sign.pem --keyring keyring.json [--crl crl.json] [--workspace-dir .] [--lockfile uv.lock] --worm-dir worm/ --proofpack-out pack.json --report-out report.sarif.json --report-format sarif --passport-out passport.svg
 hfoundry passport pack.json --out passport.svg
+foundry-verify proofpack pack.json --keyring keyring.json [--crl crl.json] --require-promoted
 hfoundry interop unsloth ./my-unsloth-lora/
 hfoundry interop abliteration --data task.jsonl --base-outputs aligned.jsonl --candidate-outputs abliterated.jsonl --labels ALLOW_PROPOSAL,DENY
 hfoundry interop quant-ladder --task-spec spec.json --reference bf16=bf16.jsonl --quant q4_k_m=q4.jsonl [--quant-gguf q4_k_m=model.gguf]

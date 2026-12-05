@@ -156,6 +156,9 @@ def ship_pipeline(
     report_out: str | Path | None = None,
     report_format: str = "json",
     compliance_profile: str | None = None,
+    workspace_dir: str | Path | None = None,
+    lockfiles: Sequence[str | Path] | None = None,
+    passport_out: str | Path | None = None,
     tenant_context: TenantContext | None = None,
 ) -> dict[str, Any]:
     """Execute full fail-closed promotion pipeline: validate -> PII scan -> preflight -> run -> sign -> anchor -> promote -> proofpack -> report."""
@@ -189,7 +192,14 @@ def ship_pipeline(
         if not pii["clean"]:
             raise ValueError(f"PII/secret scan blocked ship ({pii['violation_count']} finding(s))")
 
-        pre = run_preflight(dataset=records, output_root=output_root, model_manifest=manifest, task_spec=spec)
+        pre = run_preflight(
+            dataset=records,
+            output_root=output_root,
+            model_manifest=manifest,
+            task_spec=spec,
+            lockfiles=lockfiles,
+            workspace_dir=workspace_dir,
+        )
         stages["preflight"] = pre
         if pre["status"] != "PASSED":
             raise ValueError("training/safety preflight failed")
@@ -218,7 +228,13 @@ def ship_pipeline(
             stages["scan_pii"] = pii
             if not pii["clean"]:
                 raise ValueError(f"PII/secret scan blocked ship ({pii['violation_count']} finding(s))")
-        pre = run_preflight(dataset=custom_records, output_root=output_root, model_manifest=manifest)
+        pre = run_preflight(
+            dataset=custom_records,
+            output_root=output_root,
+            model_manifest=manifest,
+            lockfiles=lockfiles,
+            workspace_dir=workspace_dir,
+        )
         stages["preflight"] = pre
         run_rec = create_run(
             output_root=output_root,
@@ -281,6 +297,18 @@ def ship_pipeline(
     if compliance_profile is not None:
         stages["compliance"] = rep.get("compliance")
 
+    passport_path: str | None = None
+    if passport_out is not None:
+        from .open_weights import render_passport_svg
+
+        raw_pp = stages.get("proofpack")
+        pass_source: dict[str, Any] = raw_pp if isinstance(raw_pp, dict) else rep
+        svg = render_passport_svg(pass_source)
+        p_dest = Path(passport_out).resolve()
+        p_dest.parent.mkdir(parents=True, exist_ok=True)
+        p_dest.write_text(svg + "\n", encoding="utf-8")
+        passport_path = str(p_dest)
+
     return {
         "run_id": run_id,
         "status": promo["status"],
@@ -291,5 +319,6 @@ def ship_pipeline(
         "reasons": promo["reasons"],
         "proofpack_path": stages.get("proofpack", {}).get("saved_path") if isinstance(stages.get("proofpack"), dict) else None,
         "report_path": rep.get("saved_path"),
+        "passport_path": passport_path,
         "stages": stages,
     }

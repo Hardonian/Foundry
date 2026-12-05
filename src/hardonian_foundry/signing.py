@@ -621,7 +621,8 @@ def merge_crl(keyring_data: Any, crl_data: Any) -> dict[str, Any]:
         if ident not in merged_rk:
             merged_rk.append(ident)
     kr_obj["revoked_key_ids"] = merged_rk
-    return parse_keyring(kr_obj)
+    parse_keyring(kr_obj)
+    return kr_obj
 
 
 def load_keyring_policy(path: str | os.PathLike[str]) -> dict[str, Any]:

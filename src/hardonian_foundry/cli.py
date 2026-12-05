@@ -1041,6 +1041,9 @@ def _handle_ship(args: argparse.Namespace, *, json_errors: bool) -> int:
             report_out=args.report_out,
             report_format=args.report_format,
             compliance_profile=args.compliance_profile,
+            workspace_dir=getattr(args, "workspace_dir", None),
+            lockfiles=getattr(args, "lockfiles", None),
+            passport_out=getattr(args, "passport_out", None),
             tenant_context=tenant_ctx,
         )
     except (FileNotFoundError, ValueError, TypeError, OSError, json.JSONDecodeError, PermissionError) as exc:
@@ -1726,6 +1729,9 @@ def _build_parser() -> _FoundryArgumentParser:
         default=None,
         help="optional regulatory control mapping profile",
     )
+    ship_parser.add_argument("--lockfile", dest="lockfiles", action="append", default=None, help="optional lockfile path to attest during ship preflight (repeatable)")
+    ship_parser.add_argument("--workspace-dir", default=None, help="optional workspace directory scanned for lockfiles during ship")
+    ship_parser.add_argument("--passport-out", default=None, help="optional destination path to write dark-mode SVG Sovereign Model Passport")
     _add_tenant_args(ship_parser)
 
     weights_parser = sub.add_parser("weights", parents=[common], help="sovereign open-weight inspection (.safetensors/.gguf), pickle blocking, and hardware catalog")

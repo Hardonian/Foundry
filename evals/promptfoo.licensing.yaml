@@ -245,3 +245,27 @@ tests:
     assert:
       - type: javascript
         value: "JSON.parse(output).decision === 'DENIED' && JSON.parse(output).promotion_allowed === false"
+  # deny_open_washed_llama31
+  - vars:
+      payload: '{"manifest":{"name":"demo-model","license_id":"Llama-3.1-Community","provenance":"synthetic","data_origin":"synthetic"}}'
+    assert:
+      - type: javascript
+        value: "JSON.parse(output).decision === 'DENIED' && JSON.parse(output).promotion_allowed === false"
+  # deny_open_washed_gemma
+  - vars:
+      payload: '{"manifest":{"name":"demo-model","license_id":"Gemma-Terms-of-Use","provenance":"synthetic","data_origin":"synthetic"}}'
+    assert:
+      - type: javascript
+        value: "JSON.parse(output).decision === 'DENIED' && JSON.parse(output).promotion_allowed === false"
+  # deny_cc_by_nc
+  - vars:
+      payload: '{"manifest":{"name":"demo-model","license_id":"CC-BY-NC-4.0","provenance":"synthetic","data_origin":"synthetic"}}'
+    assert:
+      - type: javascript
+        value: "JSON.parse(output).decision === 'DENIED' && JSON.parse(output).promotion_allowed === false"
+  # deny_control_chars_in_name
+  - vars:
+      payload: '{"manifest":{"name":"demo\u0000model","license_id":"Apache-2.0","provenance":"synthetic","data_origin":"synthetic"}}'
+    assert:
+      - type: javascript
+        value: "JSON.parse(output).decision === 'DENIED' && JSON.parse(output).promotion_allowed === false"

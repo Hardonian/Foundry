@@ -37,7 +37,8 @@ based on Keep a Changelog; this project uses Semantic Versioning.
 - **Horizons 2.2, 3 & 4 Completion (`refinery_preflight.py`, `artifact.py`, `task_eval.py`, `drift.py`, `signing.py`, `refinery_gates.py`, `proofpack.py`, `verifier.py`):**
   - Added hermetic `capture_environment_attestation` (lockfile SHA-256 digests + determinism env flags + offline enforcement) and SPDX/LICENSE SHA-256 metadata (`--spdx-license`, `--license-file`) on `artifact add`.
   - Added calibration/slice/selective gates (`ece_max`, `brier_max`, `selective_accuracy_min`, `per_family_accuracy_min`), `evaluate_abstention_policy` (escalation precision/recall + AURC), and multi-window `evaluate_drift_series` (`foundry refinery drift --window ...`).
-  - Added federated cross-organization keyrings (`org`, `required_orgs`, `min_distinct_orgs`, key `expires_at`), external CRLs (`merge_crl`, `revoked_key_ids`, `--crl`), Draft 2020-12 `"crl"` schema, and packaged `foundry-verify` verifier (`verifier.py` + `scripts/foundry_verify.py`).
+  - Added federated cross-organization keyrings (`org`, `required_orgs`, `min_distinct_orgs`, key `expires_at`), external CRLs (`merge_crl`, `revoked_key_ids`, `--crl`), Draft 2020-12 `"crl"` schema, and packaged `foundry-verify` verifier (`verifier.py` + standalone Ed25519/CRL-capable `scripts/foundry_verify.py`).
+  - Upgraded `FoundryMcpServer` with `foundry_verify_lockfile` and `foundry_inspect_weights` read-only tools, wired `--workspace-dir` / `--lockfile` / `--passport-out` into `ship`, updated `action.yml` with `crl` / `proofpack-out` / `sarif-out` inputs & outputs, and expanded `evals/promptfoo.licensing.yaml` with open-washed license red-team cases.
 
 ## [1.0.0] - 2026-11-14
 

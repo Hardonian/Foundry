@@ -460,11 +460,23 @@ class TestHorizon4FederationCRLAndPackagedVerifier(unittest.TestCase):
             lock_path = root / "foundry.lock.json"
             create_lockfile([proj / "spec.json"], out_path=lock_path, base_dir=proj, private_key_path=root / "vendor.pem")
 
-            # CRL revokes auditor-k1 -> merge_crl, verify_proofpack, promote, registry verify, and foundry-verify all block!
+            # Non-matching CRL allows promotion cleanly!
+            unused_crl = root / "unused_crl.json"
+            unused_crl.write_text(json.dumps({"revoked_key_ids": ["unrelated-k9"]}), encoding="utf-8")
+            promo_unused_crl = evaluate_promotion(rid, output_root=runs, keyring=keyring_obj, crl=unused_crl)
+            self.assertTrue(promo_unused_crl["promoted"])
+            rc_p_ok = cli_main(["refinery", "promote", rid, "--output-root", str(runs), "--keyring", str(kr_path), "--crl", str(unused_crl)])
+            self.assertEqual(rc_p_ok, 0)
+
+            # Matching CRL revokes auditor-k1 -> merge_crl, verify_proofpack, promote, registry verify, and foundry-verify all block specifically on revocation!
             crl_path = root / "crl.json"
             crl_path.write_text(json.dumps({"revoked_key_ids": ["auditor-k1"]}), encoding="utf-8")
             merged = merge_crl(keyring_obj, crl_path)
-            self.assertIn(kp_auditor["public_key_hex"], merged["revoked_keys"])
+            self.assertIn(kp_auditor["public_key_hex"], parse_keyring(merged)["revoked_keys"])
+            promo_revoked = evaluate_promotion(rid, output_root=runs, keyring=keyring_obj, crl=crl_path)
+            self.assertFalse(promo_revoked["promoted"])
+            self.assertIn("required_signer_orgs", promo_revoked["missing_evidence"])
+            self.assertNotIn("trusted_promotion_keyring", promo_revoked["missing_evidence"])
 
             pp_ok = verify_proofpack(pp_path, require_promoted=True, keyring=kr_path, expected_head=anc["head"])
             self.assertTrue(pp_ok["verified"])
@@ -493,11 +505,71 @@ class TestHorizon4FederationCRLAndPackagedVerifier(unittest.TestCase):
                 rc5, _, _ = _run_cli(fn, ["lockfile", str(lock_path), "--base-dir", str(proj), "--keyring", str(kr_path)])
                 self.assertEqual(rc5, 0)
 
-            # CLI --crl on promote & verify-proofpack & registry verify
+            # CLI --crl on promote & registry verify
             rc_p = cli_main(["refinery", "promote", rid, "--output-root", str(runs), "--keyring", str(kr_path), "--crl", str(crl_path)])
             self.assertEqual(rc_p, 2)
             rc_rv = cli_main(["registry", "verify", "--output-root", str(runs), "--keyring", str(kr_path), "--crl", str(crl_path)])
             self.assertEqual(rc_rv, 1)
+
+            # Pure air-gapped fallback test: hide hardonian_foundry.verifier so scripts/foundry_verify.py uses its embedded crypto/stdlib verifier
+            import builtins
+            orig_import = builtins.__import__
+
+            def _hide_pkg_verifier(name: str, *args: Any, **kwargs: Any) -> Any:
+                if name == "hardonian_foundry.verifier":
+                    raise ImportError("simulated air-gapped script-only host")
+                return orig_import(name, *args, **kwargs)
+
+            builtins.__import__ = _hide_pkg_verifier
+            try:
+                sa_ok = foundry_verify.verify_proofpack_standalone(pp_path, keyring_path=kr_path, expected_head=anc["head"], require_promoted=True)
+                self.assertTrue(sa_ok["verified"])
+                sa_crl = foundry_verify.verify_proofpack_standalone(pp_path, keyring_path=kr_path, crl_path=crl_path, require_promoted=True)
+                self.assertFalse(sa_crl["verified"])
+                sa_lock = foundry_verify.verify_lockfile_standalone(lock_path, base_dir=proj, keyring_path=kr_path)
+                self.assertTrue(sa_lock["verified"])
+            finally:
+                builtins.__import__ = orig_import
+
+            # End-to-end ship CLI with --workspace-dir, --lockfile, --passport-out
+            (proj / "requirements.txt").write_text("cryptography==50.0.2\n", encoding="utf-8")
+            kp_ship = generate_keypair(root / "ship.pem")
+            kr_ship = root / "ship_kr.json"
+            kr_ship.write_text(json.dumps({"trusted_keys": [kp_ship["public_key_hex"]]}), encoding="utf-8")
+            pass_svg = root / "ship_passport.svg"
+            rc_ship, out_ship, _ = _run_cli(
+                cli_main,
+                [
+                    "ship",
+                    "--task-spec",
+                    str(proj / "spec.json"),
+                    "--baseline-predictions",
+                    str(proj / "baseline.jsonl"),
+                    "--model-predictions",
+                    str(proj / "model.jsonl"),
+                    "--manifest",
+                    str(proj / "license_manifest.json"),
+                    "--output-root",
+                    str(root / "ship_runs"),
+                    "--key-file",
+                    str(root / "ship.pem"),
+                    "--keyring",
+                    str(kr_ship),
+                    "--workspace-dir",
+                    str(proj),
+                    "--lockfile",
+                    str(proj / "requirements.txt"),
+                    "--proofpack-out",
+                    str(root / "ship_pack.json"),
+                    "--passport-out",
+                    str(pass_svg),
+                ],
+            )
+            self.assertEqual(rc_ship, 0)
+            ship_parsed = json.loads(out_ship)
+            self.assertTrue(ship_parsed["promoted"])
+            self.assertTrue(pass_svg.is_file())
+            self.assertIn("environment_attestation", ship_parsed["stages"]["preflight"])
 
 
 class TestBranchCoverageAndEdgeCases(unittest.TestCase):
@@ -528,8 +600,10 @@ class TestBranchCoverageAndEdgeCases(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 create_lockfile([], out_path=root / "e.lock.json")
-            with self.assertRaises(FileNotFoundError):
+            with self.assertRaises(ValueError):
                 create_lockfile([root / "missing.json"], out_path=root / "e.lock.json")
+            with self.assertRaises(FileNotFoundError):
+                create_lockfile([root / "missing.json"], out_path=root / "e.lock.json", base_dir=root)
             with self.assertRaises(FileNotFoundError):
                 verify_lockfile(root / "nope.lock.json")
 
@@ -676,8 +750,39 @@ class TestBranchCoverageAndEdgeCases(unittest.TestCase):
             v1_gguf.write_bytes(b"GGUF" + struct.pack("<IQQ", 1, 0, 0))
             with self.assertRaises(ValueError):
                 inspect_gguf(v1_gguf)
+            tiny_dat = root / "tiny.dat"
+            tiny_dat.write_bytes(b"\x01\x02")
             with self.assertRaises(ValueError):
-                inspect_weights(root / "tiny.bin")
+                inspect_weights(tiny_dat)
+            with self.assertRaises(FileNotFoundError):
+                inspect_weights(root / "missing.safetensors")
             # Direct cli invalid args check returns 2 cleanly
             rc_err = cli_main(["--json-errors", "interop", "unsloth", str(root / "missing_dir")])
             self.assertEqual(rc_err, 2)
+
+            # MCP server tools: foundry_verify_lockfile, foundry_inspect_weights, serve_stdio
+            lck_mcp = root / "mcp.lock.json"
+            p_sample = root / "mcp_prompt.txt"
+            p_sample.write_text("safe prompt\n", encoding="utf-8")
+            create_lockfile([p_sample], out_path=lck_mcp, base_dir=root)
+            st_mcp = root / "mcp.safetensors"
+            st_mcp.write_bytes(struct.pack("<Q", 2) + b"{}")
+            tools_list_resp = srv.handle_request({"jsonrpc": "2.0", "id": 10, "method": "tools/list"})
+            assert tools_list_resp is not None
+            tool_names = {t["name"] for t in tools_list_resp["result"]["tools"]}
+            self.assertIn("foundry_verify_lockfile", tool_names)
+            self.assertIn("foundry_inspect_weights", tool_names)
+
+            stdio_in = io.StringIO(
+                json.dumps({"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "foundry_verify_lockfile", "arguments": {"lockfile_path": str(lck_mcp), "base_dir": str(root)}}})
+                + "\n"
+                + json.dumps({"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "foundry_inspect_weights", "arguments": {"weights_path": str(st_mcp)}}})
+                + "\n{invalid-json\n"
+            )
+            stdio_out = io.StringIO()
+            srv.serve_stdio(stdin=stdio_in, stdout=stdio_out)
+            out_lines = [json.loads(line) for line in stdio_out.getvalue().splitlines() if line.strip()]
+            self.assertEqual(len(out_lines), 3)
+            self.assertTrue(out_lines[0]["result"]["structuredContent"]["verified"])
+            self.assertTrue(out_lines[1]["result"]["structuredContent"]["safe_format"])
+            self.assertEqual(out_lines[2]["error"]["code"], -32700)

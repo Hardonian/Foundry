@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from .canonical import digest
+from .lockfile import verify_lockfile
+from .open_weights import inspect_weights
 from .proofpack import verify_proofpack
 from .refinery_gates import evaluate_promotion
 from .refinery_runs import diff_runs, generate_audit_report, inspect_run
@@ -264,6 +266,31 @@ _READ_ONLY_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "foundry_verify_lockfile",
+        "description": "Verify foundry.lock.json digests, Ed25519 signature, and semantic prompt/MCP drift offline.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["lockfile_path"],
+            "properties": {
+                "lockfile_path": {"type": "string"},
+                "base_dir": {"type": "string"},
+                "keyring_path": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "foundry_inspect_weights",
+        "description": "Inspect .safetensors or .gguf headers cleanly and block legacy pickle archives.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["weights_path"],
+            "properties": {
+                "weights_path": {"type": "string"},
+                "compute_sha256": {"type": "boolean"},
+            },
+        },
+    },
 ]
 
 
@@ -350,6 +377,21 @@ class FoundryMcpServer:
                     registry_path=args.get("registry_path"),
                     keyring=keyring,
                     tenant_context=tenant_ctx,
+                )
+            )
+        if name == "foundry_verify_lockfile":
+            return dict(
+                verify_lockfile(
+                    args["lockfile_path"],
+                    base_dir=args.get("base_dir"),
+                    keyring=args.get("keyring_path"),
+                )
+            )
+        if name == "foundry_inspect_weights":
+            return dict(
+                inspect_weights(
+                    args["weights_path"],
+                    compute_sha256=bool(args.get("compute_sha256", True)),
                 )
             )
         raise _UnknownMcpToolError(f"unknown or disallowed MCP tool: {name}")
