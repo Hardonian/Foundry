@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import json
 import os
@@ -496,7 +497,7 @@ def verify_dsse_envelope(
     if isinstance(payload_b64, str) and payload_b64:
         try:
             raw_bytes = base64.b64decode(payload_b64.encode("ascii"), validate=True)
-        except Exception:
+        except (ValueError, binascii.Error, UnicodeEncodeError):
             errors.append("payload is not valid base64")
 
     policy = parse_keyring(keyring)
@@ -528,7 +529,7 @@ def verify_dsse_envelope(
             if not isinstance(sig_hex, str) and isinstance(entry.get("sig"), str):
                 try:
                     sig_hex = base64.b64decode(entry["sig"].encode("ascii"), validate=True).hex()
-                except Exception:
+                except (ValueError, binascii.Error, UnicodeEncodeError):
                     sig_hex = ""
             if not isinstance(sig_hex, str) or not signing.verify(pae, sig_hex, [key_meta["public_key_hex"]]):
                 errors.append(f"signature {idx} Ed25519 verification failed")
