@@ -33,7 +33,7 @@ Every command below is cross-platform (`ubuntu-latest`, `windows-latest`, `macos
 | `foundry lock` / `verify-lock` | Cryptographic `foundry.lock.json` pinning prompts, MCP tool schemas, and task specs (JSON or SARIF 2.1.0) |
 | `foundry weights {inspect,catalog}` | Pure-stdlib `.safetensors` / `.gguf` header inspector, pickle RCE blocker, and OSI-permissive RAM fit catalog |
 | `foundry arena` / `passport` | Head-to-head local contender Elo + critical-FN safety shield + ASCII battle card & dark-mode SVG passport |
-| `foundry interop {unsloth,abliteration,quant-ladder,llama-pack,hf-card}` | Unsloth PEFT/SLSA inspector, abliteration F1-retention gate, GGUF quant ladder, Modelfile, and HF Model Card |
+| `foundry interop {unsloth,abliteration,quant-ladder,llama-pack,hf-card,ml-bom,otel,pr-comment}` | Unsloth PEFT/SLSA inspector, abliteration F1-retention gate, GGUF quant ladder, Modelfile, HF Model Card, CycloneDX 1.5 ML-BOM, OTLP spans, and PR gate comments |
 | `foundry-verify {proofpack,registry,bundle,lockfile}` | Air-gapped standalone verifier supporting keyring quorum, federated orgs/expiry, and `--crl` revocation |
 | `foundry ship` | One-command pipeline: `validate` -> `scan-pii` -> `preflight` -> `run` -> `sign` -> `anchor` -> `promote` -> `proofpack` -> `report` |
 | `foundry mcp {generate-suite,serve}` | Generate adversarial MCP tool suites or run a read-only JSON-RPC 2.0 governance MCP server |
@@ -148,6 +148,7 @@ PYTHONPATH=src python3 -m hardonian_foundry.cli refinery promote run-20261111T03
 | [docs/training.md](docs/training.md) | Cross-platform preflight, batched CPU LoRA training/eval, model registry config, DPO/RLVR/GPU adapter contracts |
 | [docs/dataset-card.md](docs/dataset-card.md) | Dataset taxonomies, spurious-shortcut warnings, and consented pilot migration checklist |
 | [docs/roadmap.md](docs/roadmap.md) | Long-term product roadmap (`v1.0.0` shipped through `v2.0` KMS/WORM/agentic/federated proofpacks) |
+| [docs/enterprise-guide.md](docs/enterprise-guide.md) | Enterprise GTM rollout, Cloud KMS/HSM/DSSE custody, CycloneDX ML-BOM, OTLP telemetry, and compliance matrix |
 
 ## Honest status
 

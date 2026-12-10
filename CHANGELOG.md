@@ -7,6 +7,10 @@ based on Keep a Changelog; this project uses Semantic Versioning.
 
 ### Added (Unreleased)
 
+- **Enterprise Custody, Interoperability & GTM Readiness (`trust_adapters.py`, `interop.py`, `schemas.py`, `cli.py`, `docs/enterprise-guide.md`):**
+  - Added `CloudKmsClient` / `CloudKmsSignerProvider`, `HttpWebhookAnchorSink`, and Sigstore/in-toto DSSEv1 envelope signing/verification (`create_dsse_envelope`, `verify_dsse_envelope`).
+  - Added CycloneDX 1.5 AI/ML Bill of Materials (`export_ml_bom`, `hfoundry interop ml-bom`, `"ml-bom"` schema), OpenTelemetry OTLP `resourceSpans` (`export_otel_spans`, `hfoundry interop otel`), and Markdown PR governance summaries (`render_pr_comment`, `hfoundry interop pr-comment`).
+  - Added [docs/enterprise-guide.md](docs/enterprise-guide.md) covering 5-minute enterprise rollout, KMS/DSSE custody, CI telemetry, and EU AI Act / SR 11-7 / NIST AI RMF / ISO 42001 compliance mapping.
 - **Distribution & CI Adoption (`.github/workflows/release.yml`, `action.yml`):**
   - Added automated tag-triggered PyPI OIDC Trusted Publishing + GitHub Release checksum workflow and a drop-in composite GitHub Action (`Hardonian/Foundry@v1` / `./`) emitting `$GITHUB_STEP_SUMMARY` audit reports and fail-closed exit-2 checks.
 - **Scaffolder & JSON Schemas (`scaffold.py`, `schemas.py`, `foundry init`, `foundry schema`):**

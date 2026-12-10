@@ -1181,10 +1181,28 @@ def _handle_interop(args: argparse.Namespace, *, json_errors: bool) -> int:
         evaluate_refusal_retention,
         export_hf_model_card,
         export_llama_modelfile,
+        export_ml_bom,
+        export_otel_spans,
         inspect_unsloth_artifact,
+        render_pr_comment,
     )
+    from .open_weights import inspect_weights
     from .refinery import generate_audit_report, load_keyring
     from .task_eval import load_jsonl, validate_spec
+
+    def _load_target_source() -> dict[str, Any]:
+        target_p = Path(args.target)
+        if target_p.is_file():
+            loaded = json.loads(target_p.read_text(encoding="utf-8"))
+            if not isinstance(loaded, dict):
+                raise ValueError("target JSON must be an object")
+            return loaded
+        keyring = load_keyring(args.keyring) if getattr(args, "keyring", None) else None
+        return generate_audit_report(
+            args.target,
+            output_root=getattr(args, "output_root", None),
+            keyring=keyring,
+        )
 
     try:
         action = args.interop_action
@@ -1298,16 +1316,7 @@ def _handle_interop(args: argparse.Namespace, *, json_errors: bool) -> int:
             return EXIT_OK
 
         if action == "hf-card":
-            target_p = Path(args.target)
-            if target_p.is_file():
-                source = json.loads(target_p.read_text(encoding="utf-8"))
-            else:
-                keyring = load_keyring(args.keyring) if args.keyring else None
-                source = generate_audit_report(
-                    args.target,
-                    output_root=args.output_root,
-                    keyring=keyring,
-                )
+            source = _load_target_source()
             extra_tags = [t.strip() for t in str(args.tags or "").split(",") if t.strip()]
             card_md = export_hf_model_card(
                 source,
@@ -1327,6 +1336,54 @@ def _handle_interop(args: argparse.Namespace, *, json_errors: bool) -> int:
                 "run_id": source.get("run_id"),
                 "promoted": bool(source.get("promoted") is True),
                 "out_path": str(out_p),
+            })
+            return EXIT_OK
+
+        if action == "ml-bom":
+            source = _load_target_source()
+            lock_obj = _load_json_file(args.lockfile, "lockfile") if args.lockfile else None
+            weights_obj = inspect_weights(args.weights) if args.weights else None
+            bom = export_ml_bom(
+                source,
+                model_id=args.model_id,
+                base_model=args.base_model,
+                license_id=args.license_id,
+                lockfile=lock_obj,
+                weights_inspection=weights_obj,
+            )
+            if args.out:
+                out_p = Path(args.out).resolve()
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps(bom, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            _emit_json(bom)
+            return EXIT_OK
+
+        if action == "otel":
+            source = _load_target_source()
+            spans = export_otel_spans(source, service_name=args.service_name)
+            if args.out:
+                out_p = Path(args.out).resolve()
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps(spans, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            _emit_json(spans)
+            return EXIT_OK
+
+        if action == "pr-comment":
+            source = _load_target_source()
+            comment_md = render_pr_comment(
+                source,
+                title=args.title,
+                verify_cmd=args.verify_cmd,
+            )
+            if args.out:
+                out_p = Path(args.out).resolve()
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(comment_md, encoding="utf-8")
+            _emit_json({
+                "status": "RENDERED",
+                "run_id": source.get("run_id"),
+                "promoted": bool(source.get("promoted") is True),
+                "markdown": comment_md,
             })
             return EXIT_OK
 
@@ -1810,6 +1867,32 @@ def _build_parser() -> _FoundryArgumentParser:
     ih.add_argument("--output-root", default=None, help="path to Refinery runs directory when target is run_id")
     ih.add_argument("--keyring", default=None, help="optional trusted keyring JSON when target is run_id")
     ih.add_argument("--out", required=True, help="output README.md Model Card path")
+
+    im = interop_sub.add_parser("ml-bom", parents=[common], help="export CycloneDX 1.5 AI/ML Bill of Materials (ML-BOM) JSON")
+    im.add_argument("target", help="path to Proofpack v2 JSON or run_id")
+    im.add_argument("--model-id", required=True, help="released model identifier")
+    im.add_argument("--base-model", required=True, help="base model identifier")
+    im.add_argument("--license-id", default="Apache-2.0", help="SPDX license identifier (default: Apache-2.0)")
+    im.add_argument("--lockfile", default=None, help="optional Foundry lockfile JSON to include in BOM components")
+    im.add_argument("--weights", default=None, help="optional .gguf or .safetensors path to include SHA-256")
+    im.add_argument("--output-root", default=None, help="path to Refinery runs directory when target is run_id")
+    im.add_argument("--keyring", default=None, help="optional trusted keyring JSON when target is run_id")
+    im.add_argument("--out", default=None, help="optional output ML-BOM JSON path")
+
+    io = interop_sub.add_parser("otel", parents=[common], help="export OTLP JSON resourceSpans for Datadog/Grafana/Jaeger")
+    io.add_argument("target", help="path to Proofpack v2 JSON or run_id")
+    io.add_argument("--service-name", default="hardonian-foundry", help="OpenTelemetry service.name attribute")
+    io.add_argument("--output-root", default=None, help="path to Refinery runs directory when target is run_id")
+    io.add_argument("--keyring", default=None, help="optional trusted keyring JSON when target is run_id")
+    io.add_argument("--out", default=None, help="optional output OTLP JSON path")
+
+    ip = interop_sub.add_parser("pr-comment", parents=[common], help="render Markdown PR/MR governance gate summary")
+    ip.add_argument("target", help="path to Proofpack v2 JSON or run_id")
+    ip.add_argument("--title", default=None, help="optional custom Markdown heading")
+    ip.add_argument("--verify-cmd", default=None, help="optional custom offline verification command")
+    ip.add_argument("--output-root", default=None, help="path to Refinery runs directory when target is run_id")
+    ip.add_argument("--keyring", default=None, help="optional trusted keyring JSON when target is run_id")
+    ip.add_argument("--out", default=None, help="optional output Markdown file path")
 
     return parser
 

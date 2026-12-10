@@ -77,11 +77,10 @@ flowchart LR
 
 ### `v1.1` — Pluggable Custody & Transparency Anchoring
 
-1. **`SignerProvider` Service Provider Interface (`signing.py` & `trust_adapters.py`) — Core SPI & Subprocess KMS Shipped**
-   - Shipped `@runtime_checkable class SignerProvider`, `LocalPemSignerProvider`, `CallbackSignerProvider`, and `SubprocessKmsSignerProvider` (`shell=False`, offline Ed25519 signature verification) plus `sign_run(..., signer=...)`.
-   - Future work: first-party vendor cloud SDK packages (`hardonian-foundry-kms` for AWS/GCP/Azure KMS, PKCS#11 HSM, keyless OIDC Sigstore).
-2. **External Anti-Rollback `AnchorSink` Integrations — Core SPI, WORM, RFC 3161 TSA & Object Lock Shipped**
-   - Shipped `@runtime_checkable class AnchorSink`, `WormDirectoryAnchorSink`, `Rfc3161TsaAnchorSink`, `ObjectLockAnchorSink`, `anchor_run(..., sink=..., worm_dir=...)`, and CLI `foundry refinery anchor --worm-dir <dir>`.
+1. **`SignerProvider` Service Provider Interface (`signing.py` & `trust_adapters.py`) — Core SPI, Subprocess KMS, Cloud KMS & DSSE Shipped**
+   - Shipped `@runtime_checkable class SignerProvider`, `LocalPemSignerProvider`, `CallbackSignerProvider`, `SubprocessKmsSignerProvider` (`shell=False`, offline Ed25519 signature verification), `CloudKmsClient` / `CloudKmsSignerProvider` (injectable AWS/GCP/Azure KMS / PKCS#11 HSM adapter), and `create_dsse_envelope` / `verify_dsse_envelope` (Sigstore/in-toto DSSEv1 PAE) plus `sign_run(..., signer=...)`.
+2. **External Anti-Rollback `AnchorSink` Integrations — Core SPI, WORM, RFC 3161 TSA, Object Lock & HTTPS Webhook Shipped**
+   - Shipped `@runtime_checkable class AnchorSink`, `WormDirectoryAnchorSink`, `Rfc3161TsaAnchorSink`, `ObjectLockAnchorSink`, `HttpWebhookAnchorSink`, `anchor_run(..., sink=..., worm_dir=...)`, and CLI `foundry refinery anchor --worm-dir <dir>`.
 
 ### `v1.2` — Hermetic Execution & Artifact Lineage (Shipped)
 

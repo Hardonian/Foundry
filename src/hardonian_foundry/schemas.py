@@ -231,6 +231,21 @@ _SCHEMAS: dict[str, dict[str, Any]] = {
             "revoked": {"type": "array", "items": {"type": "string"}},
         },
     },
+    "ml-bom": {
+        "$schema": _DRAFT_2020_12,
+        "$id": "https://hardonian.dev/schemas/foundry/ml-bom.v1.json",
+        "title": "Foundry CycloneDX 1.5 AI/ML Bill of Materials",
+        "type": "object",
+        "required": ["bomFormat", "specVersion", "serialNumber", "version", "metadata", "components"],
+        "properties": {
+            "bomFormat": {"const": "CycloneDX"},
+            "specVersion": {"const": "1.5"},
+            "serialNumber": {"type": "string"},
+            "version": {"type": "integer", "minimum": 1},
+            "metadata": {"type": "object"},
+            "components": {"type": "array"},
+        },
+    },
 }
 
 

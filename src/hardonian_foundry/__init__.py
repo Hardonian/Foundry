@@ -32,7 +32,10 @@ from .interop import (
     evaluate_refusal_retention,
     export_hf_model_card,
     export_llama_modelfile,
+    export_ml_bom,
+    export_otel_spans,
     inspect_unsloth_artifact,
+    render_pr_comment,
 )
 from .lockfile import create_lockfile, verify_lockfile
 from .mcp_tools import FoundryMcpServer, generate_mcp_adversarial_suite
@@ -118,11 +121,16 @@ from .task_eval import (
 )
 from .tenancy import TenantContext
 from .trust_adapters import (
+    CloudKmsClient,
+    CloudKmsSignerProvider,
+    HttpWebhookAnchorSink,
     ObjectLockAnchorSink,
     Rfc3161TsaAnchorSink,
     SubprocessKmsSignerProvider,
     create_consent_receipt,
+    create_dsse_envelope,
     verify_consent_receipt,
+    verify_dsse_envelope,
 )
 
 __version__ = "1.0.0"
@@ -136,8 +144,11 @@ __all__ = [
     "AnchorSink",
     "CallbackSignerProvider",
     "CircuitBreaker",
+    "CloudKmsClient",
+    "CloudKmsSignerProvider",
     "FoundryGateHelper",
     "FoundryMcpServer",
+    "HttpWebhookAnchorSink",
     "JsonlEvidenceStore",
     "LocalPemSignerProvider",
     "ObjectLockAnchorSink",
@@ -162,6 +173,7 @@ __all__ = [
     "compare_task_predictions",
     "create_build_attestation",
     "create_consent_receipt",
+    "create_dsse_envelope",
     "create_lockfile",
     "create_run",
     "create_task_run",
@@ -180,6 +192,8 @@ __all__ = [
     "export_bundle",
     "export_hf_model_card",
     "export_llama_modelfile",
+    "export_ml_bom",
+    "export_otel_spans",
     "export_schemas",
     "fleiss_kappa",
     "generate_audit_report",
@@ -219,6 +233,7 @@ __all__ = [
     "render_arena_card",
     "render_audit_html",
     "render_passport_svg",
+    "render_pr_comment",
     "resolve_provider_origin",
     "run_arena",
     "run_preflight",
@@ -236,6 +251,7 @@ __all__ = [
     "verify_build_attestation",
     "verify_bundle",
     "verify_consent_receipt",
+    "verify_dsse_envelope",
     "verify_lockfile",
     "verify_proofpack",
     "verify_registry",

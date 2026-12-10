@@ -1,6 +1,8 @@
 """Reference enterprise trust SPI adapters (KMS subprocess signer, RFC 3161 TSA, Object Lock, signed consent)."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import re
@@ -313,5 +315,232 @@ def verify_consent_receipt(receipt: dict[str, Any], *, keyring: Any) -> dict[str
         "status": "VERIFIED" if ok else "INVALID",
         "signer_public_key_hex": pub if isinstance(pub, str) else None,
         "receipt_sha256": receipt.get("receipt_sha256"),
+        "errors": sorted(errors),
+    }
+
+
+@runtime_checkable
+class CloudKmsClient(Protocol):
+    """Minimal Protocol for AWS/GCP/Azure KMS or PKCS#11 HSM Ed25519 signing clients."""
+
+    def public_key_hex(self) -> str: ...
+    def sign_digest(self, payload: bytes) -> bytes | str: ...
+
+
+class CloudKmsSignerProvider:
+    """SignerProvider delegating Ed25519 signing to an injectable Cloud KMS / HSM client."""
+
+    def __init__(
+        self,
+        *,
+        client: CloudKmsClient,
+        provider_name: str = "cloud_kms",
+    ) -> None:
+        if not isinstance(client, CloudKmsClient):
+            raise TypeError("client must implement CloudKmsClient (public_key_hex, sign_digest)")
+        if not isinstance(provider_name, str) or not provider_name.strip() or len(provider_name) > 64:
+            raise ValueError("provider_name must be a clean string <= 64 chars")
+        pub = client.public_key_hex()
+        if not isinstance(pub, str) or not signing.HEX64.fullmatch(pub):
+            raise ValueError("CloudKmsClient.public_key_hex() must return 64-char lowercase hex")
+        self._client = client
+        self._pub = pub
+        self._provider_name = provider_name.strip()
+
+    def public_key_hex(self) -> str:
+        return self._pub
+
+    def backend_name(self) -> str:
+        return self._provider_name
+
+    def sign(self, message_bytes: bytes) -> str:
+        raw_sig = self._client.sign_digest(bytes(message_bytes))
+        if isinstance(raw_sig, (bytes, bytearray)):
+            if len(raw_sig) != 64:
+                raise ValueError("CloudKmsClient.sign_digest() bytes must be 64-byte Ed25519 signature")
+            sig_hex = bytes(raw_sig).hex()
+        elif isinstance(raw_sig, str):
+            sig_hex = raw_sig.strip().lower()
+        else:
+            raise ValueError("CloudKmsClient.sign_digest() must return bytes or hex string")
+        if len(sig_hex) != 128:
+            raise ValueError("CloudKmsClient returned invalid Ed25519 signature length")
+        if not signing.verify(bytes(message_bytes), sig_hex, [self._pub]):
+            raise ValueError("CloudKmsClient returned invalid Ed25519 signature for public key")
+        return sig_hex
+
+
+class HttpWebhookAnchorSink:
+    """HTTPS-only fail-closed AnchorSink for SIEM / Splunk / Datadog / transparency webhooks."""
+
+    def __init__(
+        self,
+        webhook_url: str,
+        *,
+        transport: Callable[[str, bytes, dict[str, str], float], dict[str, Any]] | None = None,
+        timeout: float = 5.0,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        if not isinstance(webhook_url, str) or not webhook_url.startswith("https://"):
+            raise ValueError("webhook_url must use https://")
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+            raise ValueError("timeout must be > 0")
+        self._url = webhook_url
+        self._transport = transport
+        self._timeout = float(timeout)
+        self._headers = dict(headers) if headers else {}
+
+    def publish_anchor(self, payload: AnchorRecord) -> dict[str, Any]:
+        body = canonical(dict(payload)).encode("utf-8")
+        req_headers = {"Content-Type": "application/json", **self._headers}
+        if self._transport is not None:
+            resp = self._transport(self._url, body, req_headers, self._timeout)
+        else:  # pragma: no cover - live network path
+            req = urllib.request.Request(self._url, data=body, headers=req_headers, method="POST")
+            with urllib.request.urlopen(req, timeout=self._timeout) as response:  # nosec B310 - https:// validated
+                raw = response.read().decode("utf-8", errors="replace")
+                resp = json.loads(raw) if raw.strip() else {"status_code": response.status}
+        if not isinstance(resp, dict):
+            raise ValueError("Webhook anchor transport must return a JSON object")
+        return {
+            "backend": "https_webhook",
+            "location": self._url,
+            "payload_sha256": digest(dict(payload)),
+            "webhook_receipt": resp,
+        }
+
+
+def _dsse_pae(payload_type: str, payload_bytes: bytes) -> bytes:
+    pt_bytes = payload_type.encode("utf-8")
+    header = f"DSSEv1 {len(pt_bytes)} ".encode("ascii") + pt_bytes + f" {len(payload_bytes)} ".encode("ascii")
+    return header + payload_bytes
+
+
+def create_dsse_envelope(
+    payload: dict[str, Any] | bytes,
+    *,
+    payload_type: str = "application/vnd.hardonian.foundry.proofpack+json",
+    private_key_path: Path | None = None,
+    signer: signing.SignerProvider | None = None,
+    keyid: str | None = None,
+    rekor_log_id: str | None = None,
+) -> dict[str, Any]:
+    """Wrap a Foundry Proofpack or attestation payload in a Sigstore/in-toto DSSEv1 envelope."""
+    if not isinstance(payload_type, str) or not payload_type.strip():
+        raise ValueError("payload_type must be a non-empty string")
+    raw_bytes = bytes(payload) if isinstance(payload, (bytes, bytearray)) else canonical(payload).encode("utf-8")
+    pae = _dsse_pae(payload_type, raw_bytes)
+
+    if signer is not None:
+        if not isinstance(signer, signing.SignerProvider):
+            raise TypeError("signer must implement SignerProvider")
+        pub_hex = signer.public_key_hex()
+        sig_hex = signer.sign(pae)
+    elif private_key_path is not None:
+        pub_hex = signing.load_public_key_hex(private_key_path)
+        sig_hex = signing.sign(pae, private_key_path)
+    else:
+        raise ValueError("Either signer or private_key_path must be provided")
+
+    sig_b64 = base64.b64encode(bytes.fromhex(sig_hex)).decode("ascii")
+    effective_keyid = keyid if isinstance(keyid, str) and keyid.strip() else pub_hex[:16]
+    envelope: dict[str, Any] = {
+        "payloadType": payload_type,
+        "payload": base64.b64encode(raw_bytes).decode("ascii"),
+        "signatures": [
+            {
+                "keyid": effective_keyid,
+                "public_key_hex": pub_hex,
+                "algorithm": "ed25519",
+                "sig": sig_b64,
+                "sig_hex": sig_hex,
+            }
+        ],
+    }
+    if isinstance(rekor_log_id, str) and rekor_log_id.strip():
+        envelope["rekor"] = {
+            "log_id": rekor_log_id.strip(),
+            "integrated_time": datetime.now(UTC).isoformat(),
+        }
+    return envelope
+
+
+def verify_dsse_envelope(
+    envelope: dict[str, Any],
+    *,
+    keyring: dict[str, Any],
+) -> dict[str, Any]:
+    """Fail-closed offline verification of a DSSEv1 envelope against a trusted Foundry keyring."""
+    errors: list[str] = []
+    if not isinstance(envelope, dict):
+        return {
+            "verified": False,
+            "status": "INVALID",
+            "payload_type": None,
+            "payload_sha256": None,
+            "verified_key_ids": [],
+            "errors": ["envelope must be a dict"],
+        }
+
+    payload_type = envelope.get("payloadType")
+    payload_b64 = envelope.get("payload")
+    sigs = envelope.get("signatures")
+    if not isinstance(payload_type, str) or not payload_type.strip():
+        errors.append("missing or invalid payloadType")
+    if not isinstance(payload_b64, str) or not payload_b64:
+        errors.append("missing or invalid base64 payload")
+    if not isinstance(sigs, list) or not sigs:
+        errors.append("DSSE envelope has no signatures")
+
+    raw_bytes = b""
+    if isinstance(payload_b64, str) and payload_b64:
+        try:
+            raw_bytes = base64.b64decode(payload_b64.encode("ascii"), validate=True)
+        except Exception:
+            errors.append("payload is not valid base64")
+
+    policy = parse_keyring(keyring)
+    key_by_hex = {k["public_key_hex"]: k for k in policy["keys"]}
+    key_by_id = {k["key_id"]: k for k in policy["keys"]}
+    verified_key_ids: list[str] = []
+
+    if not errors and isinstance(payload_type, str) and isinstance(sigs, list):
+        pae = _dsse_pae(payload_type, raw_bytes)
+        for idx, entry in enumerate(sigs):
+            if not isinstance(entry, dict):
+                errors.append(f"signature entry {idx} must be a dict")
+                continue
+            pub_raw = entry.get("public_key_hex")
+            kid_raw = entry.get("keyid")
+            key_meta = (
+                key_by_hex.get(pub_raw)
+                if isinstance(pub_raw, str)
+                else (key_by_id.get(kid_raw) if isinstance(kid_raw, str) else None)
+            )
+            if key_meta is None:
+                errors.append(f"signature {idx} signer not in trusted keyring")
+                continue
+            if key_meta.get("revoked"):
+                errors.append(f"signature {idx} key {key_meta['key_id']} is revoked")
+                continue
+
+            sig_hex = entry.get("sig_hex")
+            if not isinstance(sig_hex, str) and isinstance(entry.get("sig"), str):
+                try:
+                    sig_hex = base64.b64decode(entry["sig"].encode("ascii"), validate=True).hex()
+                except Exception:
+                    sig_hex = ""
+            if not isinstance(sig_hex, str) or not signing.verify(pae, sig_hex, [key_meta["public_key_hex"]]):
+                errors.append(f"signature {idx} Ed25519 verification failed")
+                continue
+            verified_key_ids.append(str(key_meta["key_id"]))
+
+    ok = not errors and len(verified_key_ids) > 0
+    return {
+        "verified": ok,
+        "status": "VERIFIED" if ok else "INVALID",
+        "payload_type": payload_type if isinstance(payload_type, str) else None,
+        "payload_sha256": hashlib.sha256(raw_bytes).hexdigest() if raw_bytes else None,
+        "verified_key_ids": sorted(set(verified_key_ids)),
         "errors": sorted(errors),
     }

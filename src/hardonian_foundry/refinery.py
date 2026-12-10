@@ -29,7 +29,10 @@ from .interop import (
     evaluate_refusal_retention,
     export_hf_model_card,
     export_llama_modelfile,
+    export_ml_bom,
+    export_otel_spans,
     inspect_unsloth_artifact,
+    render_pr_comment,
 )
 from .licensing import evaluate as evaluate_license
 from .lockfile import create_lockfile, verify_lockfile
@@ -160,6 +163,8 @@ __all__ = [
     "export_bundle",
     "export_hf_model_card",
     "export_llama_modelfile",
+    "export_ml_bom",
+    "export_otel_spans",
     "extract_verified_license_attachment",
     "fleiss_kappa",
     "generate_audit_report",
@@ -186,6 +191,7 @@ __all__ = [
     "render_arena_card",
     "render_audit_html",
     "render_passport_svg",
+    "render_pr_comment",
     "resolve_ledger_path",
     "resolve_run_dir",
     "run_arena",

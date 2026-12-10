@@ -4,7 +4,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import uuid
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -533,18 +535,15 @@ def export_hf_model_card(
         if ct and ct not in base_tags:
             base_tags.append(ct)
 
-    run_id = _clean_single_line(source.get("run_id"), "unknown-run", 128)
-    status = _clean_single_line(source.get("status"), "BLOCKED", 64)
-    promoted = source.get("promoted") is True
-    ledger_head = _clean_single_line(source.get("ledger_head"), "UNANCHORED", 128)
-    pp_sha = _clean_single_line(source.get("proofpack_sha256"), "N/A", 128)
-
-    eval_sum = _as_dict(source.get("evaluation_summary"))
-    task_id = _clean_single_line(eval_sum.get("task_id"), "foundry-task-eval", 128)
-    f1_val = eval_sum.get("f1")
-    cfn_val = eval_sum.get("critical_false_negative_rate")
-    f1_num = round(float(f1_val), 6) if isinstance(f1_val, (int, float)) and not isinstance(f1_val, bool) else 0.0
-    cfn_num = round(float(cfn_val), 6) if isinstance(cfn_val, (int, float)) and not isinstance(cfn_val, bool) else 0.0
+    gov = _extract_governance_fields(source)
+    run_id = gov["run_id"]
+    status = gov["status"]
+    promoted = gov["promoted"]
+    ledger_head = gov["ledger_head"]
+    pp_sha = gov["proofpack_sha256"]
+    task_id = gov["task_id"]
+    f1_num = gov["f1"]
+    cfn_num = gov["critical_false_negative_rate"]
 
     lines = [
         "---",
@@ -615,4 +614,223 @@ def export_hf_model_card(
         "```",
         "",
     ])
+    return "\n".join(lines)
+
+
+def _extract_governance_fields(source: dict[str, Any]) -> dict[str, Any]:
+    """Extract normalized governance, evaluation, and proofpack fields from a Proofpack or audit dict."""
+    if not isinstance(source, dict):
+        raise TypeError("source must be a Proofpack v2 or audit report dict")
+    eval_sum = _as_dict(source.get("evaluation_summary"))
+    f1_val = eval_sum.get("f1")
+    cfn_val = eval_sum.get("critical_false_negative_rate")
+    f1_num = round(float(f1_val), 6) if isinstance(f1_val, (int, float)) and not isinstance(f1_val, bool) else 0.0
+    cfn_num = round(float(cfn_val), 6) if isinstance(cfn_val, (int, float)) and not isinstance(cfn_val, bool) else 0.0
+    return {
+        "run_id": _clean_single_line(source.get("run_id"), "unknown-run", 128),
+        "status": _clean_single_line(source.get("status"), "BLOCKED", 64),
+        "promoted": source.get("promoted") is True,
+        "ledger_head": _clean_single_line(source.get("ledger_head"), "UNANCHORED", 128),
+        "proofpack_sha256": _clean_single_line(source.get("proofpack_sha256"), "N/A", 128),
+        "task_id": _clean_single_line(eval_sum.get("task_id"), "foundry-task-eval", 128),
+        "f1": f1_num,
+        "critical_false_negative_rate": cfn_num,
+        "review_required": True,
+        "financial_write": False,
+        "executed": False,
+    }
+
+
+def export_ml_bom(
+    source: dict[str, Any],
+    *,
+    model_id: str,
+    base_model: str,
+    license_id: str = "Apache-2.0",
+    lockfile: dict[str, Any] | None = None,
+    weights_inspection: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Export a CycloneDX 1.5 AI/ML Bill of Materials (ML-BOM) for a Foundry-governed model release."""
+    gov = _extract_governance_fields(source)
+    clean_model_id = _clean_single_line(model_id, "", 200)
+    clean_base = _clean_single_line(base_model, "", 200)
+    if not clean_model_id or not clean_base:
+        raise ValueError("model_id and base_model must be non-empty strings")
+
+    sov = classify_weight_license(license_id)
+    effective_license = str(sov.get("license_id") or license_id or "NOASSERTION").strip()
+    serial_seed = f"https://hardonian.dev/ml-bom/{gov['run_id']}/{gov['proofpack_sha256']}/{clean_model_id}"
+    serial_number = f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, serial_seed)}"
+
+    components: list[dict[str, Any]] = [
+        {
+            "type": "machine-learning-model",
+            "bom-ref": f"base:{clean_base}",
+            "name": clean_base,
+            "licenses": [{"license": {"id": effective_license}}],
+            "properties": [
+                {"name": "foundry:role", "value": "base_model"},
+                {"name": "foundry:license_tier", "value": str(sov.get("tier", "unknown"))},
+                {"name": "foundry:sovereign_approved", "value": str(bool(sov.get("sovereign_approved"))).lower()},
+            ],
+        }
+    ]
+
+    if isinstance(weights_inspection, dict):
+        w_path = _clean_single_line(weights_inspection.get("path"), "weights-artifact", 256)
+        w_sha = _clean_single_line(weights_inspection.get("sha256"), "", 128)
+        w_fmt = _clean_single_line(weights_inspection.get("format"), "unknown", 64)
+        w_comp: dict[str, Any] = {
+            "type": "machine-learning-model",
+            "bom-ref": f"weights:{Path(w_path).name}",
+            "name": Path(w_path).name,
+            "properties": [
+                {"name": "foundry:role", "value": "candidate_weights"},
+                {"name": "foundry:format", "value": w_fmt},
+            ],
+        }
+        if len(w_sha) == 64:
+            w_comp["hashes"] = [{"alg": "SHA-256", "content": w_sha}]
+        components.append(w_comp)
+
+    if isinstance(lockfile, dict):
+        artifacts = lockfile.get("artifacts")
+        if isinstance(artifacts, dict):
+            for name, meta in sorted(artifacts.items()):
+                meta_d = _as_dict(meta)
+                art_sha = _clean_single_line(meta_d.get("sha256"), "", 128)
+                art_comp: dict[str, Any] = {
+                    "type": "data",
+                    "bom-ref": f"lock:{name}",
+                    "name": str(name),
+                }
+                if len(art_sha) == 64:
+                    art_comp["hashes"] = [{"alg": "SHA-256", "content": art_sha}]
+                components.append(art_comp)
+
+    return {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "serialNumber": serial_number,
+        "version": 1,
+        "metadata": {
+            "timestamp": datetime.now(UTC).isoformat(),
+            "tools": [{"vendor": "Hardonian", "name": "hardonian-foundry", "version": "1.0.0"}],
+            "component": {
+                "type": "machine-learning-model",
+                "bom-ref": f"model:{clean_model_id}",
+                "name": clean_model_id,
+                "licenses": [{"license": {"id": effective_license}}],
+                "properties": [
+                    {"name": "foundry:run_id", "value": gov["run_id"]},
+                    {"name": "foundry:status", "value": gov["status"]},
+                    {"name": "foundry:promoted", "value": str(gov["promoted"]).lower()},
+                    {"name": "foundry:ledger_head", "value": gov["ledger_head"]},
+                    {"name": "foundry:proofpack_sha256", "value": gov["proofpack_sha256"]},
+                    {"name": "foundry:macro_f1", "value": f"{gov['f1']:.6f}"},
+                    {"name": "foundry:critical_false_negative_rate", "value": f"{gov['critical_false_negative_rate']:.6f}"},
+                    {"name": "foundry:review_required", "value": "true"},
+                    {"name": "foundry:financial_write", "value": "false"},
+                    {"name": "foundry:executed", "value": "false"},
+                ],
+            },
+        },
+        "components": components,
+    }
+
+
+def export_otel_spans(
+    source: dict[str, Any],
+    *,
+    service_name: str = "hardonian-foundry",
+) -> dict[str, Any]:
+    """Export OTLP JSON resourceSpans with gen_ai.* and foundry.* governance telemetry."""
+    gov = _extract_governance_fields(source)
+    clean_svc = _clean_single_line(service_name, "hardonian-foundry", 128)
+    trace_id = hashlib.sha256(f"trace:{gov['run_id']}:{gov['proofpack_sha256']}".encode("utf-8")).hexdigest()[:32]
+    span_id = hashlib.sha256(f"span:{gov['run_id']}:{gov['ledger_head']}".encode("utf-8")).hexdigest()[:16]
+    now_ns = str(int(datetime.now(UTC).timestamp() * 1_000_000_000))
+
+    attrs = [
+        {"key": "gen_ai.operation.name", "value": {"stringValue": "foundry.governance_gate"}},
+        {"key": "foundry.run_id", "value": {"stringValue": gov["run_id"]}},
+        {"key": "foundry.task_id", "value": {"stringValue": gov["task_id"]}},
+        {"key": "foundry.status", "value": {"stringValue": gov["status"]}},
+        {"key": "foundry.promoted", "value": {"boolValue": gov["promoted"]}},
+        {"key": "foundry.macro_f1", "value": {"doubleValue": gov["f1"]}},
+        {
+            "key": "foundry.critical_false_negative_rate",
+            "value": {"doubleValue": gov["critical_false_negative_rate"]},
+        },
+        {"key": "foundry.ledger_head", "value": {"stringValue": gov["ledger_head"]}},
+        {"key": "foundry.proofpack_sha256", "value": {"stringValue": gov["proofpack_sha256"]}},
+        {"key": "foundry.review_required", "value": {"boolValue": True}},
+        {"key": "foundry.financial_write", "value": {"boolValue": False}},
+    ]
+    return {
+        "resourceSpans": [
+            {
+                "resource": {
+                    "attributes": [
+                        {"key": "service.name", "value": {"stringValue": clean_svc}},
+                        {"key": "telemetry.sdk.name", "value": {"stringValue": "hardonian-foundry-otel"}},
+                    ]
+                },
+                "scopeSpans": [
+                    {
+                        "scope": {"name": "hardonian_foundry.interop", "version": "1.0.0"},
+                        "spans": [
+                            {
+                                "traceId": trace_id,
+                                "spanId": span_id,
+                                "name": "foundry.governance_gate",
+                                "kind": 1,
+                                "startTimeUnixNano": now_ns,
+                                "endTimeUnixNano": now_ns,
+                                "attributes": attrs,
+                                "status": {
+                                    "code": 1 if gov["promoted"] else 2,
+                                    "message": gov["status"],
+                                },
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+
+
+def render_pr_comment(
+    source: dict[str, Any],
+    *,
+    title: str | None = None,
+    verify_cmd: str | None = None,
+) -> str:
+    """Render a compact Markdown PR/MR governance gate summary comment from a Proofpack or audit dict."""
+    gov = _extract_governance_fields(source)
+    heading = _clean_single_line(title, "Foundry Governance Gate", 120)
+    cmd = _clean_single_line(verify_cmd, "foundry-verify proofpack.json --require-promoted", 200)
+    badge = "PASS (PROMOTED)" if gov["promoted"] else f"BLOCKED ({gov['status']})"
+
+    lines = [
+        f"## {heading}: {badge}",
+        "",
+        "| Metric | Value |",
+        "| --- | --- |",
+        f"| Run ID | `{gov['run_id']}` |",
+        f"| Task | `{gov['task_id']}` |",
+        f"| Macro-F1 | `{gov['f1']:.4f}` |",
+        f"| Critical FN Rate | `{gov['critical_false_negative_rate']:.4f}` |",
+        f"| Ledger Head | `{gov['ledger_head']}` |",
+        f"| Proofpack SHA-256 | `{gov['proofpack_sha256']}` |",
+        "| Advisory Boundary | `review_required=true`, `financial_write=false`, `executed=false` |",
+        "",
+        "Verify offline:",
+        "",
+        "```bash",
+        cmd,
+        "```",
+        "",
+    ]
     return "\n".join(lines)
