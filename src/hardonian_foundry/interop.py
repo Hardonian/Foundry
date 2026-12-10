@@ -694,19 +694,32 @@ def export_ml_bom(
         components.append(w_comp)
 
     if isinstance(lockfile, dict):
+        lock_items: list[tuple[str, dict[str, Any]]] = []
+        entries = lockfile.get("entries")
+        if isinstance(entries, list):
+            for entry in entries:
+                entry_d = _as_dict(entry)
+                entry_path = entry_d.get("path")
+                if isinstance(entry_path, str) and entry_path:
+                    lock_items.append((entry_path, entry_d))
         artifacts = lockfile.get("artifacts")
         if isinstance(artifacts, dict):
-            for name, meta in sorted(artifacts.items()):
-                meta_d = _as_dict(meta)
-                art_sha = _clean_single_line(meta_d.get("sha256"), "", 128)
-                art_comp: dict[str, Any] = {
-                    "type": "data",
-                    "bom-ref": f"lock:{name}",
-                    "name": str(name),
-                }
-                if len(art_sha) == 64:
-                    art_comp["hashes"] = [{"alg": "SHA-256", "content": art_sha}]
-                components.append(art_comp)
+            for name, meta in artifacts.items():
+                lock_items.append((str(name), _as_dict(meta)))
+        for name, meta_d in sorted(lock_items, key=lambda item: item[0]):
+            art_sha = _clean_single_line(meta_d.get("sha256"), "", 128)
+            summary = _as_dict(meta_d.get("contract_summary"))
+            art_comp: dict[str, Any] = {
+                "type": "data",
+                "bom-ref": f"lock:{name}",
+                "name": name,
+            }
+            kind = summary.get("kind")
+            if isinstance(kind, str) and kind:
+                art_comp["properties"] = [{"name": "foundry:contract_kind", "value": kind}]
+            if len(art_sha) == 64:
+                art_comp["hashes"] = [{"alg": "SHA-256", "content": art_sha}]
+            components.append(art_comp)
 
     return {
         "bomFormat": "CycloneDX",
@@ -810,7 +823,7 @@ def render_pr_comment(
     """Render a compact Markdown PR/MR governance gate summary comment from a Proofpack or audit dict."""
     gov = _extract_governance_fields(source)
     heading = _clean_single_line(title, "Foundry Governance Gate", 120)
-    cmd = _clean_single_line(verify_cmd, "foundry-verify proofpack.json --require-promoted", 200)
+    cmd = _clean_single_line(verify_cmd, "foundry-verify proofpack proofpack.json --require-promoted", 200)
     badge = "PASS (PROMOTED)" if gov["promoted"] else f"BLOCKED ({gov['status']})"
 
     lines = [

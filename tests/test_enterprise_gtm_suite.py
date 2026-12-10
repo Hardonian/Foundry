@@ -192,7 +192,7 @@ class EnterpriseGtmSuiteTests(unittest.TestCase):
         pr_md = hf.render_pr_comment(pack)
         self.assertIn("PASS (PROMOTED)", pr_md)
         self.assertIn("`review_required=true`, `financial_write=false`, `executed=false`", pr_md)
-        self.assertIn("foundry-verify proofpack.json --require-promoted", pr_md)
+        self.assertIn("foundry-verify proofpack proofpack.json --require-promoted", pr_md)
 
         blocked_md = hf.render_pr_comment(_sample_proofpack(promoted=False))
         self.assertIn("BLOCKED (BLOCKED)", blocked_md)

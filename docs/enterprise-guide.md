@@ -14,8 +14,8 @@ Hardonian Foundry (`hardonian-foundry`) is a zero-dependency, offline-first gove
 2. **Pin Prompts, Specs & MCP Tool Schemas**
 
    ```sh
-   hfoundry lock --task-spec spec.json --out foundry.lock.json
-   hfoundry verify-lock foundry.lock.json --format sarif
+   hfoundry lock spec.json prompts/ mcp_tools.json --out foundry.lock.json --key-file org-release.pem
+   hfoundry verify-lock --lockfile foundry.lock.json --keyring keyring.json --format sarif
    ```
 
 3. **Run One-Command Signed Pipeline (`hfoundry ship`)**
@@ -29,16 +29,19 @@ Hardonian Foundry (`hardonian-foundry`) is a zero-dependency, offline-first gove
      --key-file org-release.pem \
      --keyring keyring.json \
      --worm-dir /var/audit/foundry-worm \
+     --lockfile foundry.lock.json \
      --proofpack-out proofpack.json \
      --report-out audit.html \
-     --report-format html \
-     --compliance-profile eu-ai-act
+     --report-format html
    ```
+
+   For a regulator-mapped dossier, render the report separately with
+   `hfoundry refinery report <run_id> --format html --compliance-profile eu-ai-act`.
 
 4. **Air-Gapped Verification Before Deployment**
 
    ```sh
-   foundry-verify proofpack.json --keyring keyring.json --crl crl.json --require-promoted
+   foundry-verify proofpack proofpack.json --keyring keyring.json --crl crl.json --require-promoted
    ```
 
 ## Enterprise Custody & Transparency Adapters

@@ -64,10 +64,16 @@ class WormDirectoryAnchorSink:
         receipt_sha256 = digest(payload)
         if dest.exists():
             existing = json.loads(dest.read_text(encoding="utf-8"))
-            if not isinstance(existing, dict) or digest(existing) != receipt_sha256:
+            # Idempotent replay: identical anchor content re-published later only differs in
+            # its wall-clock timestamp. Any other field change is a conflicting record.
+            volatile = ("anchored_at",)
+            if not isinstance(existing, dict) or digest(
+                {k: v for k, v in existing.items() if k not in volatile}
+            ) != digest({k: v for k, v in payload.items() if k not in volatile}):
                 raise ValueError(
                     "WORM anchor immutability violation: conflicting anchor record already exists for head"
                 )
+            receipt_sha256 = digest(existing)
         else:
             _write_json_atomic(dest, payload)
 
