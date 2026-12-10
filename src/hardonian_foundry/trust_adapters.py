@@ -438,7 +438,7 @@ def create_dsse_envelope(
         pub_hex = signer.public_key_hex()
         sig_hex = signer.sign(pae)
     elif private_key_path is not None:
-        pub_hex = signing.load_public_key_hex(private_key_path)
+        pub_hex = signing.public_key_hex(private_key_path)
         sig_hex = signing.sign(pae, private_key_path)
     else:
         raise ValueError("Either signer or private_key_path must be provided")

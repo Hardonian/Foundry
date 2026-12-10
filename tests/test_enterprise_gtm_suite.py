@@ -33,7 +33,7 @@ def _sample_proofpack(*, promoted: bool = True) -> dict[str, Any]:
 class _FakeCloudKmsClient:
     def __init__(self, key_path: Path, *, return_hex: bool = False, corrupt: bool = False) -> None:
         self._key_path = key_path
-        self._pub = signing.load_public_key_hex(key_path)
+        self._pub = signing.public_key_hex(key_path)
         self._return_hex = return_hex
         self._corrupt = corrupt
 
@@ -114,10 +114,10 @@ class EnterpriseGtmSuiteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             key_path = Path(tmp) / "release.pem"
             signing.generate_keypair(key_path)
-            pub = signing.load_public_key_hex(key_path)
+            pub = signing.public_key_hex(key_path)
             keyring = {
                 "schema_version": "1.0",
-                "keys": [{"key_id": "org-release-1", "public_key_hex": pub, "role": "release"}],
+                "trusted_keys": [{"key_id": "org-release-1", "public_key_hex": pub, "role": "release"}],
             }
 
             pack = _sample_proofpack(promoted=True)
@@ -143,7 +143,13 @@ class EnterpriseGtmSuiteTests(unittest.TestCase):
 
             revoked_keyring = {
                 "schema_version": "1.0",
-                "keys": [{"key_id": "org-release-1", "public_key_hex": pub, "revoked": True}],
+                "trusted_keys": [
+                    {
+                        "key_id": "org-release-1",
+                        "public_key_hex": pub,
+                        "revoked_at": "2026-12-09T00:00:00Z",
+                    }
+                ],
             }
             revoked_res = hf.verify_dsse_envelope(env, keyring=revoked_keyring)
             self.assertFalse(revoked_res["verified"])
