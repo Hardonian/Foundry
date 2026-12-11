@@ -599,6 +599,38 @@ def _score_from_maps(
     }
 
 
+def _macro_f1_accuracy_fast(
+    pairs: Sequence[tuple[str, str]],
+    sorted_labels: Sequence[str],
+) -> tuple[float, float]:
+    """Lean (macro_f1, accuracy) from (gold, predicted) pairs.
+
+    Uses the exact arithmetic and label order of ``_score_from_maps`` so results are
+    bit-identical, but skips the digest, confusion matrix, and per-family bookkeeping
+    that bootstrap resampling would otherwise recompute and discard.
+    """
+    tp = dict.fromkeys(sorted_labels, 0)
+    fp = dict.fromkeys(sorted_labels, 0)
+    fn = dict.fromkeys(sorted_labels, 0)
+    correct = 0
+    for gold, pred in pairs:
+        if gold == pred:
+            tp[gold] += 1
+            correct += 1
+        else:
+            fn[gold] += 1
+            fp[pred] += 1
+    macro_sum = 0.0
+    for label in sorted_labels:
+        t, p_, n_ = tp[label], fp[label], fn[label]
+        precision = t / (t + p_) if (t + p_) else 0.0
+        recall = t / (t + n_) if (t + n_) else 0.0
+        macro_sum += (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
+    n_pairs = len(pairs)
+    macro_f1 = macro_sum / len(sorted_labels) if sorted_labels else 0.0
+    return macro_f1, (correct / n_pairs) if n_pairs else 0.0
+
+
 def score_predictions(
     test_rows: Sequence[dict[str, Any]],
     predictions: Sequence[dict[str, Any]],
@@ -661,15 +693,18 @@ def bootstrap_ci(
             "ci_high": ordered[hi_idx],
         }
 
+    # Resolve (gold, predicted) once; resamples then only index into this list.
+    base_pairs = [(row["gold_label"], preds[row["id"]]["label"]) for row in test_rows]
     for seed in seeds:
         rng = random.Random(seed)
+        randrange = rng.randrange
         seed_f1: list[float] = []
         seed_acc: list[float] = []
         for _ in range(n_bootstrap):
-            sample = [test_rows[rng.randrange(n)] for _ in range(n)]
-            res = _score_from_maps(sample, preds, sorted_labels, has_confidence=False, has_latency=False)
-            seed_f1.append(float(res["macro_f1"] or 0.0))
-            seed_acc.append(float(res["accuracy"] or 0.0))
+            sample_pairs = [base_pairs[randrange(n)] for _ in range(n)]
+            f1_val, acc_val = _macro_f1_accuracy_fast(sample_pairs, sorted_labels)
+            seed_f1.append(f1_val)
+            seed_acc.append(acc_val)
         all_macro_f1.extend(seed_f1)
         all_acc.extend(seed_acc)
         per_seed[str(seed)] = {
